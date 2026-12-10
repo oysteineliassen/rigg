@@ -1,6 +1,7 @@
 package no.oppdragsliste.app
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
+import no.oppdragsliste.app.logikk.delteTekst
 import no.oppdragsliste.app.ui.Fane
 import no.oppdragsliste.app.ui.OrdreSkjerm
 import android.os.Build
@@ -218,6 +220,18 @@ class MainActivity : ComponentActivity() {
         vm.sjekkSisteSamtale()
     }
 
+    /** Utklippstavlen kan bare leses når vinduet har fokus, så snarveien venter på det. */
+    private var limInnVedFokus = false
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !limInnVedFokus) return
+        limInnVedFokus = false
+        val utklipp = getSystemService(ClipboardManager::class.java)?.primaryClip
+        val tekst = utklipp?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        vm.nyPaminnelse(tekst = delteTekst(null, tekst))
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         behandle(intent)
@@ -227,6 +241,16 @@ class MainActivity : ComponentActivity() {
     private fun behandle(intent: Intent?) {
         if (intent?.action == HANDLING_NAER) visNaer(true)
         if (intent?.action == HANDLING_NY_PAMINNELSE) vm.nyPaminnelse()
+        if (intent?.action == HANDLING_PAMINNELSE_UTKLIPP) limInnVedFokus = true
+        // Tekst delt fra en annen app (f.eks. en melding) eller merket og sendt hit: ny påminnelse med teksten.
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            vm.nyPaminnelse(
+                tekst = delteTekst(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()),
+            )
+        }
+        if (intent?.action == Intent.ACTION_PROCESS_TEXT) {
+            vm.nyPaminnelse(tekst = delteTekst(null, intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()))
+        }
         // Skjermbilde(r) av ordrelisten delt til appen.
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
             IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { vm.importerOrdreBilder(listOf(it)) }
@@ -250,6 +274,7 @@ class MainActivity : ComponentActivity() {
         const val HANDLING_NYTT = "no.oppdragsliste.app.NYTT_OPPDRAG"
         const val HANDLING_NAER = "no.oppdragsliste.app.I_NAERHETEN"
         const val HANDLING_NY_PAMINNELSE = "no.oppdragsliste.app.NY_PAMINNELSE"
+        const val HANDLING_PAMINNELSE_UTKLIPP = "no.oppdragsliste.app.PAMINNELSE_UTKLIPP"
         const val EKSTRA_TELEFON = "telefon"
         const val EKSTRA_KONTAKT = "kontakt"
         const val EKSTRA_VARSEL = "varsel"

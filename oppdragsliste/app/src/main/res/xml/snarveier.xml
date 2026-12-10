@@ -11,4 +11,15 @@
             android:targetClass="no.oppdragsliste.app.MainActivity"
             android:targetPackage="no.oppdragsliste.app" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="paminnelse_utklipp"
+        android:shortcutLongLabel="@string/paminnelse_utklipp"
+        android:shortcutShortLabel="@string/paminnelse_utklipp_kort">
+        <intent
+            android:action="no.oppdragsliste.app.PAMINNELSE_UTKLIPP"
+            android:targetClass="no.oppdragsliste.app.MainActivity"
+            android:targetPackage="no.oppdragsliste.app" />
+    </shortcut>
 </shortcuts>

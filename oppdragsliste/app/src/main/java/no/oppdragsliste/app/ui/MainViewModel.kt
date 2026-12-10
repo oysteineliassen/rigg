@@ -600,7 +600,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val paminnelse: StateFlow<PaminnelseSkjema?> = _paminnelse.asStateFlow()
 
     /** Ny påminnelse, eventuelt koblet til et oppdrag. */
-    fun nyPaminnelse(oppdragId: Long? = null) { _paminnelse.value = PaminnelseSkjema(oppdragId = oppdragId) }
+    fun nyPaminnelse(oppdragId: Long? = null, tekst: String = "") {
+        _paminnelse.value = PaminnelseSkjema(oppdragId = oppdragId, tekst = tekst)
+    }
 
     fun endrePaminnelse(p: Paminnelse) {
         _paminnelse.value = PaminnelseSkjema(original = p, tekst = p.tekst, dato = p.dato, tid = p.tid, oppdragId = p.oppdragId)

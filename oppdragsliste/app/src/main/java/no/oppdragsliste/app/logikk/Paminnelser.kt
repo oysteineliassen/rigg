@@ -51,3 +51,14 @@ fun utsatt(na: LocalDateTime, minutter: Long = 60): LocalDateTime = na.plusMinut
 
 /** Ukedag med stor forbokstav, f.eks. «Mandag». */
 fun ukedag(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.FULL, norsk).replaceFirstChar { it.uppercase() }
+
+/**
+ * Teksten til en påminnelse laget fra tekst delt fra en annen app: emnet (om det er med og ikke allerede står i
+ * teksten) over selve teksten, uten tomme linjer i begynnelsen og slutten og uten mange tomme linjer på rad.
+ */
+fun delteTekst(emne: String?, tekst: String?): String {
+    val t = tekst.orEmpty().trim()
+    val e = emne.orEmpty().trim()
+    val samlet = if (e.isEmpty() || t.contains(e)) t else listOf(e, t).filter { it.isNotEmpty() }.joinToString("\n")
+    return samlet.lines().joinToString("\n") { it.trimEnd() }.replace(Regex("\n{3,}"), "\n\n")
+}

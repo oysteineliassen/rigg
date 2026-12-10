@@ -71,4 +71,19 @@ class PaminnelserTest {
     @Test
     fun `utsett en time`() =
         assertEquals(LocalDateTime.of(idag, LocalTime.of(13, 30)), utsatt(LocalDateTime.of(idag, LocalTime.of(12, 30, 45))))
+
+    @Test
+    fun `delt melding blir påminnelsestekst`() =
+        assertEquals("Sender du dwg og pdf til meg?", delteTekst(null, "  Sender du dwg og pdf til meg?\n"))
+
+    @Test
+    fun `emne over teksten når det ikke allerede står der`() {
+        assertEquals("Ringe Ståle\nOm tegningene", delteTekst("Ringe Ståle", "Om tegningene"))
+        assertEquals("Ringe Ståle om tegningene", delteTekst("Ringe Ståle", "Ringe Ståle om tegningene"))
+        assertEquals("Bare emne", delteTekst("Bare emne", null))
+    }
+
+    @Test
+    fun `mange tomme linjer slås sammen`() =
+        assertEquals("a\n\nb", delteTekst(null, "a   \n\n\n\nb"))
 }
