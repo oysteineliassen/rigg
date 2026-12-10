@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Oppdragsliste</string>
+    <string name="nytt_oppdrag">Nytt oppdrag</string>
+    <string name="paminnelse_utklipp">Påminnelse fra kopiert tekst</string>
+    <string name="paminnelse_utklipp_kort">Fra kopiert tekst</string>
+    <string name="widget_beskrivelse">Akutte oppdrag, dagens avtaler og påminnelser</string>
+</resources>
