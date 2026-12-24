@@ -1257,7 +1257,7 @@ private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermis
         LogSessionDialog(
             day = day,
             logs = vm.logs,
-            clockDate = activeSession?.let { java.time.Instant.ofEpochMilli(it.startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate() },
+            clockDate = vm.sessionTimer?.takeIf { it.dayTitle == day.title }?.let { java.time.Instant.ofEpochMilli(it.startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate() },
             onDismiss = { showLogDialog = false },
             onSave = { results, date, minutes -> vm.logSession(day.title, results, date = date, minutes = minutes); showLogDialog = false },
         )
