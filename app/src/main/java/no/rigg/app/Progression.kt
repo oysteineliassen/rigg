@@ -7,7 +7,7 @@ data class ProgressPoint(val date: LocalDate, val value: Double, val unit: Strin
 
 /** Alle øvelse-id-er som er logget med minst ett sett, i den rekkefølgen de sist ble logget. */
 fun loggedExerciseIds(logs: List<SessionLog>): List<String> =
-    logs.asReversed()
+    logs.asReversed().filter { !it.hiit }
         .flatMap { log -> log.results.filter { it.sets.isNotEmpty() }.map { it.exerciseId } }
         .distinct()
 
@@ -17,6 +17,7 @@ fun loggedExerciseIds(logs: List<SessionLog>): List<String> =
  */
 fun historyFor(logs: List<SessionLog>, exercise: Exercise): List<ProgressPoint> =
     logs.mapNotNull { log ->
+        if (log.hiit) return@mapNotNull null // HIIT er på tid, ikke sammenlignbart med vanlige sett
         val result = log.results.find { it.exerciseId == exercise.id } ?: return@mapNotNull null
         if (result.sets.isEmpty()) return@mapNotNull null
         val date = runCatching { LocalDate.parse(log.date) }.getOrNull() ?: return@mapNotNull null
@@ -39,9 +40,15 @@ fun parseRepRange(text: String): IntRange? {
     }
 }
 
-/** Formaterer en vekt uten unødvendige desimaler, f.eks. 10.0 -> "10", 12.5 -> "12.5". */
-fun formatWeight(kg: Double): String =
-    if (kg == kg.toLong().toDouble()) kg.toLong().toString() else kg.toString()
+/** Formaterer en vekt uten unødvendige desimaler: 10.0 -> "10", 12.5 -> "12.5" (norsk: "12,5"). */
+fun formatWeight(kg: Double): String {
+    val r = Math.round(kg * 100) / 100.0 // differanser som 12.3 - 10 blir ellers 2.3000000000000007
+    return when {
+        r == r.toLong().toDouble() -> r.toLong().toString()
+        Lang.isNorwegian -> r.toString().replace('.', ',')
+        else -> r.toString()
+    }
+}
 
 /**
  * Gir konkrete forslag til neste økt basert på hva som faktisk ble logget sist,
@@ -51,7 +58,7 @@ fun formatWeight(kg: Double): String =
 object ProgressionAdvisor {
 
     fun lastResult(logs: List<SessionLog>, exerciseId: String): ExerciseResult? =
-        logs.asReversed().firstNotNullOfOrNull { log -> log.results.find { it.exerciseId == exerciseId } }
+        logs.asReversed().firstNotNullOfOrNull { log -> if (log.hiit) null else log.results.find { it.exerciseId == exerciseId } }
 
     /** [weights]: vektene man har for øvelsen (se [weightOptions]); da kan forslaget si nøyaktig hvilken vekt. */
     fun suggestion(exercise: Exercise, planned: PlannedExercise, logs: List<SessionLog>, weights: List<Double> = emptyList()): String? {

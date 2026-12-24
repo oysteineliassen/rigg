@@ -1,6 +1,7 @@
 package no.rigg.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,6 +93,59 @@ class TrainingTest {
     }
 
     @Test
+    fun targetIsNeverBelowLastTime() {
+        val pushup = ex("pushup")
+        val pe = PlannedExercise("pushup", 2, "10-20", 60)
+        val logs = listOf(log("pushup", SetResult(24), SetResult(20)))
+        assertEquals(SetTarget(24, null), setTarget(pushup, pe, 0, logs, emptyList()))
+        assertEquals(SetTarget(20, null), setTarget(pushup, pe, 1, logs, emptyList()))
+    }
+
+    @Test
+    fun startedWorkoutsContinueWhenTheDayStillExists() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("A", emptyList())))
+        assertTrue(canContinue(GuidedWorkout("A"), plan))
+        assertFalse(canContinue(GuidedWorkout("Borte"), plan))
+        assertFalse(canContinue(GuidedWorkout("A"), null))
+        // HIIT står aldri i programmet, men er lagret i selve økta.
+        val hiit = Hiit.day(HiitFormat.SHORT, listOf(ex("burpee")))
+        assertTrue(canContinue(GuidedWorkout(Hiit.TITLE, day = hiit), plan))
+        assertTrue(canContinue(GuidedWorkout(Hiit.TITLE, day = hiit), null))
+    }
+
+    @Test
+    fun setsAreLoggedOnTheExerciseTheyWereDoneWith() {
+        // Byttet fra knebøy til utfall etter første sett, og gikk tilbake og endret sett 1 i øvelse nr. 2.
+        val done = listOf(
+            DoneSet("goblet_squat", 0, 0, 10, 12.0),
+            DoneSet("db_curl", 1, 1, 9, 8.0),
+            DoneSet("db_lunge", 0, 1, 8, 10.0),
+            DoneSet("db_curl", 1, 0, 12, 8.0),
+        )
+        assertEquals(
+            listOf(
+                ExerciseResult("goblet_squat", listOf(SetResult(10, 12.0))),
+                ExerciseResult("db_lunge", listOf(SetResult(8, 10.0))),
+                ExerciseResult("db_curl", listOf(SetResult(12, 8.0), SetResult(9, 8.0))),
+            ),
+            guidedResults(done),
+        )
+    }
+
+    @Test
+    fun forgottenWorkoutsEndAtTheLastSet() {
+        val min = 60_000L
+        val last = 100 * min
+        assertEquals(110 * min, sessionEndMs(110 * min, last)) // litt uttøying før man lagrer
+        assertEquals(last, sessionEndMs(400 * min, last)) // glemt i fem timer
+        assertEquals(400 * min, sessionEndMs(400 * min, 0)) // ingen sett gjort
+        // Klokka til og med siste sett, også når den ble satt på pause etterpå.
+        val session = ActiveSession("A", startedAtMs = 60 * min, pausedAtMs = 130 * min)
+        assertEquals(40 * min, session.elapsedMs(last))
+        assertEquals(70 * min, session.elapsedMs(400 * min))
+    }
+
+    @Test
     fun warmupIsShortAndStartsGeneral() {
         val day = WorkoutDay("Test", listOf(PlannedExercise("goblet_squat", 3, "8-12", 75), PlannedExercise("pushup", 3, "8-12", 75),
             PlannedExercise("db_row", 3, "8-12", 75), PlannedExercise("bulgarian", 3, "8-12", 75), PlannedExercise("plank", 3, "30 sec", 45)))
@@ -179,5 +233,43 @@ class TrainingTest {
         assertEquals(listOf(4.0, 6.0, 8.0, 10.0, 12.0), weightWindow(w, 4.0))
         assertEquals(listOf(10.0, 12.0, 14.0, 16.0, 18.0), weightWindow(w, 30.0))
         assertEquals(listOf(4.0, 6.0), weightWindow(listOf(6.0, 4.0), null))
+    }
+
+    @Test
+    fun restShowsEverythingUntilTheNextRest() {
+        val day = WorkoutDay(
+            "Test",
+            listOf(
+                PlannedExercise("pushup", 2, "8-12", 60, group = "A"),
+                PlannedExercise("db_row", 2, "8-12", 60, group = "A"),
+                PlannedExercise("plank", 1, "30 sec", 30),
+            ),
+        )
+        val steps = sessionSteps(day)
+        // Etter første sett med pushup er det db_row rett etter, så pause: begge vises.
+        assertEquals(listOf("pushup", "db_row"), stepsUntilRest(steps, 2).map { it.pe.exerciseId })
+        assertEquals(listOf("plank"), stepsUntilRest(steps, 4).map { it.pe.exerciseId })
+    }
+
+    @Test
+    fun oneSidedExercisesArePerSide() {
+        assertTrue(ex("side_plank").perSide && ex("side_plank").timed)
+        assertTrue(ex("db_row_bent").perSide)
+        assertTrue(ex("bulgarian").perSide)
+        assertTrue(!ex("pushup").perSide)
+        assertEquals(null, ex("pushup").perSideHint)
+    }
+
+    @Test
+    fun warmupVariesBetweenSessions() {
+        val day = WorkoutDay("Test", listOf(PlannedExercise("goblet_squat", 3, "8-12", 75), PlannedExercise("pushup", 3, "8-12", 75),
+            PlannedExercise("db_row", 3, "8-12", 75), PlannedExercise("plank", 3, "30 sec", 45)))
+        val eq = setOf(Equipment.DUMBBELLS)
+        val all = (0 until 6).map { v -> warmupFor(day, eq, v) }
+        // Samme økt (samme variant) gir samme oppvarming, neste økt en annen.
+        assertEquals(all[0].map { it.figure }, warmupFor(day, eq, 0).map { it.figure })
+        assertTrue(all[0].map { it.figure } != all[1].map { it.figure })
+        assertTrue(all.flatten().map { it.figure }.toSet().size >= 10)
+        all.forEach { assertTrue(it.sumOf { w -> w.seconds } <= 300) }
     }
 }

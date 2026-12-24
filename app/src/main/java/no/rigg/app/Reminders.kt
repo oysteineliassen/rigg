@@ -13,6 +13,7 @@ import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
@@ -80,20 +81,31 @@ object ReminderScheduler {
     }
 }
 
-/** Mottar den daglige alarmen: viser et varsel og planlegger samme ukedag neste uke. */
+/** Mottar den daglige alarmen: viser et varsel (hvis det er noe å minne om) og planlegger samme ukedag neste uke. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val dayValue = intent.getIntExtra(EXTRA_DAY, -1)
-        ReminderScheduler.ensureChannel(context)
+        val store = Store(context)
+        reminderText(store.loadPlan(), store.loadLogs(), LocalDate.now())?.let { show(context, dayValue, it) }
 
+        if (dayValue in 1..7) {
+            val settings = store.loadReminders()
+            if (settings.enabled && dayValue in settings.days) {
+                ReminderScheduler.scheduleNext(context, DayOfWeek.of(dayValue), settings.hour, settings.minute)
+            }
+        }
+    }
+
+    private fun show(context: Context, dayValue: Int, text: String) {
+        ReminderScheduler.ensureChannel(context)
         val openApp = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_rigg)
             .setContentTitle(tr("Time to train", "Tid for trening"))
-            .setContentText(tr("Today's workout is waiting. Open the app to see your program.", "Dagens økt venter. Åpne appen for å se programmet."))
+            .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(openApp)
             .build()
@@ -104,13 +116,6 @@ class ReminderReceiver : BroadcastReceiver() {
             runCatching {
                 (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                     .notify(dayValue.coerceAtLeast(0), notification)
-            }
-        }
-
-        if (dayValue in 1..7) {
-            val settings = Store(context).loadReminders()
-            if (settings.enabled && dayValue in settings.days) {
-                ReminderScheduler.scheduleNext(context, DayOfWeek.of(dayValue), settings.hour, settings.minute)
             }
         }
     }

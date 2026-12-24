@@ -10,7 +10,7 @@ import java.time.temporal.TemporalAdjusters
 
 fun weekStart(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
-private fun SessionLog.localDate(): LocalDate? = runCatching { LocalDate.parse(date) }.getOrNull()
+fun SessionLog.localDate(): LocalDate? = runCatching { LocalDate.parse(date) }.getOrNull()
 
 /** Loggene fra og med mandag denne uka. */
 fun logsThisWeek(logs: List<SessionLog>, today: LocalDate): List<SessionLog> {
@@ -32,11 +32,52 @@ fun nextDay(plan: Plan, logs: List<SessionLog>, today: LocalDate): WorkoutDay? {
     }
 }
 
+/** Hvor mange av dagene i programmet som er gjort denne uka. HIIT og ekstra økter teller ikke med her. */
+fun planDaysDone(plan: Plan, logs: List<SessionLog>, today: LocalDate): Int {
+    val done = logsThisWeek(logs, today).map { it.dayTitle }.toMutableList()
+    return plan.days.count { done.remove(it.title) }
+}
+
+/** "2 av 3 økter", med HIIT og ekstra økter for seg: "2 av 3 økter + 1 ekstra". */
+fun weekSummary(plan: Plan, logs: List<SessionLog>, today: LocalDate): String {
+    val total = plan.days.size
+    val done = planDaysDone(plan, logs, today)
+    val extra = logsThisWeek(logs, today).size - done
+    return tr("$done of $total ${if (total == 1) "workout" else "workouts"}", "$done av $total ${if (total == 1) "økt" else "økter"}") +
+        if (extra > 0) tr(" + $extra extra", " + $extra ekstra") else ""
+}
+
+/**
+ * Teksten i treningspåminnelsen, eller null når det ikke er noe å minne om: det er alt trent i dag, eller ukas
+ * økter er gjort.
+ */
+fun reminderText(plan: Plan?, logs: List<SessionLog>, today: LocalDate): String? {
+    if (logs.any { it.localDate() == today }) return null
+    if (plan == null) return tr("Open the app to create your program.", "Åpne appen og lag programmet ditt.")
+    val next = nextDay(plan, logs, today) ?: return null
+    val min = estimateMinutes(next)
+    return tr("Next workout: ${next.title}, about $min min.", "Neste økt: ${next.title}, ca. $min min.")
+}
+
+/**
+ * Forslag til en ekstra økt når ukas økter er gjort: dagen i programmet det er lengst siden du trente
+ * (aldri trent først), så musklene som har hvilt mest får jobbe.
+ */
+fun extraDay(plan: Plan, logs: List<SessionLog>): WorkoutDay? = plan.days.minByOrNull { day ->
+    logs.withIndex().lastOrNull { it.value.dayTitle == day.title }?.index ?: -1
+}
+
 /** Omtrentlig varighet på en økt i minutter (arbeid + pauser, uten oppvarming). */
 fun estimateMinutes(day: WorkoutDay): Int {
     val seconds = sessionSteps(day).sumOf { step ->
         val ex = ExerciseLibrary.get(step.pe.exerciseId)
-        val work = if (ex?.timed == true) (parseRepRange(step.pe.reps)?.last ?: 40) else 40
+        val oneSide = when {
+            day.hiit != null -> day.hiit.workSec
+            ex?.timed == true -> parseRepRange(step.pe.reps)?.last ?: 40
+            else -> 40
+        }
+        // Én arm eller ett bein om gangen: samme arbeid på hver side.
+        val work = if (day.hiit == null && ex?.perSide == true) oneSide * 2 else oneSide
         work + step.restAfter
     }
     return ((seconds + 59) / 60).coerceAtLeast(1)

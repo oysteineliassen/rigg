@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,8 +67,19 @@ class MainActivity : ComponentActivity() {
         uri?.let { vm.importFrom(it) }
     }
 
+    private val backupFileLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.chooseBackupFile(it) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.backUp()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Bare første gang: etter en rotasjon er koden fra Strava allerede brukt.
+        if (savedInstanceState == null) handleStravaRedirect(intent)
         setContent {
             RiggTheme {
                 App(
@@ -80,11 +93,25 @@ class MainActivity : ComponentActivity() {
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
-                    exportData = { exportLauncher.launch("rigg-backup.json") },
-                    importData = { importLauncher.launch(arrayOf("application/json")) },
+                    exportData = { exportLauncher.launch("rigg-backup-${LocalDate.now()}.json") },
+                    // Noen filapper kjenner ikke igjen .json og oppgir en annen filtype, så fila ville vært grået ut.
+                    importData = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*")) },
+                    pickBackupFile = { backupFileLauncher.launch("rigg-backup.json") },
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleStravaRedirect(intent)
+    }
+
+    private fun handleStravaRedirect(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "rigg" || uri.host != "localhost" || uri.path != "/strava") return
+        vm.finishStravaLogin(uri.getQueryParameter("code"), uri.getQueryParameter("error"), uri.getQueryParameter("scope"))
     }
 }
 
@@ -105,10 +132,13 @@ internal fun formatDuration(totalSeconds: Int): String {
  * Bevisst ikke en pekt til én bestemt video: med ~90 øvelser i biblioteket kan vi ikke kvalitetssikre
  * og vedlikeholde en spesifikk lenke for hver, og et søk slutter aldri å virke selv om enkeltvideoer forsvinner.
  */
-fun openExerciseVideo(context: android.content.Context, exercise: Exercise) {
+fun openExerciseVideo(context: android.content.Context, exercise: Exercise) =
     // Alltid engelsk søk, uansett språk i appen: det gir langt flere og bedre treff.
-    val query = Uri.encode("${exercise.nameEn} exercise proper form")
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$query"))
+    openVideoSearch(context, "${exercise.nameEn} exercise proper form")
+
+/** YouTube-søk etter [query] (engelsk). */
+fun openVideoSearch(context: android.content.Context, query: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}"))
     runCatching { context.startActivity(intent) }
 }
 
@@ -130,22 +160,40 @@ private fun App(
     requestNotificationPermission: () -> Unit,
     exportData: () -> Unit,
     importData: () -> Unit,
+    pickBackupFile: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(if (vm.plan != null) Tab.PLAN else Tab.SETUP) }
+    var tab by rememberSaveable { mutableStateOf(if (vm.plan != null) Tab.PLAN else Tab.SETUP) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm.error) {
         vm.error?.let { snackbar.showSnackbar(it, duration = SnackbarDuration.Long); vm.dismissError() }
     }
 
+    // Hentet fra backup på en ny installasjon: påminnelsene trenger tillatelsen på nytt.
+    LaunchedEffect(vm.restored) { if (vm.restored != null && vm.reminders.enabled) requestNotificationPermission() }
+
     // Øktmodus tar hele skjermen (uten fanene) mens den er åpen.
     val guided = vm.guided
-    val guidedDay = guided?.let { g -> vm.plan?.days?.find { it.title == g.dayTitle } }
+    val guidedDay = guided?.let { vm.dayFor(it) }
     if (guided != null && guidedDay != null && vm.guidedVisible) {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 // Hvilen vises som egen skjerm inne i øktmodus, så her trengs ikke baren nederst.
                 WorkoutSessionScreen(vm, guidedDay, guided)
+            }
+        }
+        return
+    }
+
+    // Historikken tar også hele skjermen (uten fanene) mens den er åpen.
+    if (vm.historyOpen) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                // key: ny skjerm hver gang den åpnes, så den starter på riktig økt.
+                key(vm.historyStart, vm.historyWeek) {
+                    HistoryScreen(vm, startWith = vm.historyStart, week = vm.historyWeek, onDismiss = { vm.closeHistory() })
+                }
+                vm.shareLog?.let { log -> WorkoutShareDialog(log, vm, onDismiss = { vm.shareLog = null }) }
             }
         }
         return
@@ -190,13 +238,25 @@ private fun App(
                 Tab.PLAN -> PlanScreen(vm, goToSetup = { tab = Tab.SETUP }, requestNotificationPermission = requestNotificationPermission)
                 Tab.EXERCISES -> ExerciseLibraryScreen(vm)
                 Tab.PROGRESS -> ProgressScreen(vm)
-                Tab.SETTINGS -> SettingsScreen(vm, requestNotificationPermission, exportData, importData)
+                Tab.SETTINGS -> SettingsScreen(vm, requestNotificationPermission, exportData, importData, pickBackupFile)
             }
+            vm.shareLog?.let { log -> WorkoutShareDialog(log, vm, onDismiss = { vm.shareLog = null }) }
             vm.restTimer?.let { timer ->
                 RestTimerBar(
                     timer = timer,
                     onAddSeconds = { vm.addRestSeconds(it) },
                     onStop = { vm.stopRestTimer() },
+                    // Trykk på baren: tilbake til økta (bare når det finnes en påbegynt økt i øktmodus).
+                    onOpen = vm.guided?.takeIf { g -> vm.dayFor(g) != null }?.let { { vm.showGuided() } },
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+                )
+            }
+            // Oppvarming eller tidsøvelse (planke ...) som teller mens øktmodus er skjult. Hvilen vises heller hvis begge går.
+            if (vm.restTimer == null) vm.workTimer?.takeIf { !it.finished }?.let { work ->
+                WorkTimerBar(
+                    timer = work,
+                    onOpen = { vm.showGuided() },
+                    onStop = if (work.kind == WorkKind.SET) ({ vm.stopTimedSetEarly() }) else null,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
                 )
             }
@@ -233,21 +293,80 @@ internal fun SessionClock(
 }
 
 @Composable
-internal fun RestTimerBar(timer: RestTimer, onAddSeconds: (Int) -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+internal fun RestTimerBar(
+    timer: RestTimer,
+    onAddSeconds: (Int) -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpen: (() -> Unit)? = null,
+) {
     @Suppress("UNUSED_VARIABLE")
     val tick = rememberTick(active = true) // leses her så baren tegnes på nytt hvert kvarte sekund
     val left = timer.secondsLeft() // regnes i samme scope som tick leses, ikke inne i Card-lambdaen
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    val content: @Composable ColumnScope.() -> Unit = {
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(tr("Resting: $left s", "Hviler: $left sek"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (timer.paused) tr("Rest paused: $left s", "Hvile på pause: $left sek") else tr("Resting: $left s", "Hviler: $left sek"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (onOpen != null) {
+                    Text(
+                        tr("Tap to return to the workout", "Trykk for å gå tilbake til økta"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { onAddSeconds(15) }) { Text("+15s") }
                 TextButton(onClick = onStop) { Text(tr("Stop", "Stopp")) }
             }
+        }
+    }
+    if (onOpen != null) Card(onClick = onOpen, modifier = modifier, colors = colors, content = content)
+    else Card(modifier, colors = colors, content = content)
+}
+
+/** Nedtellingen for oppvarming eller en tidsøvelse, nederst på skjermen mens øktmodus er skjult. Trykk for å gå tilbake. */
+@Composable
+internal fun WorkTimerBar(timer: WorkTimer, onOpen: () -> Unit, onStop: (() -> Unit)?, modifier: Modifier = Modifier) {
+    @Suppress("UNUSED_VARIABLE")
+    val tick = rememberTick(active = true)
+    val left = timer.secondsLeft()
+    Card(
+        onClick = onOpen,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    (if (timer.kind == WorkKind.WARMUP) tr("Warm-up: ", "Oppvarming: ") else "") + timer.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (timer.paused) tr("Paused · tap to return", "På pause · trykk for å gå tilbake")
+                    else tr("Tap to return to the workout", "Trykk for å gå tilbake til økta"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                )
+            }
+            Text(formatDuration(left), style = MaterialTheme.typography.headlineSmall)
+            if (onStop != null) TextButton(onClick = onStop) { Text(tr("Stop", "Stopp")) }
         }
     }
 }
@@ -262,6 +381,11 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
     var copied by remember { mutableStateOf(false) }
     var moreOptions by remember { mutableStateOf(false) }
     var editWeights by remember { mutableStateOf<Equipment?>(null) }
+    // Har man et program fra før, spørres det før det erstattes (og endringene man har gjort i det blir borte).
+    var confirmReplace by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun replacePlan(create: () -> Unit) {
+        if (vm.plan == null) create() else confirmReplace = create
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -336,9 +460,9 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigButton(tr("Create plan", "Lag program"), onClick = { vm.generateWithRules(); goToPlan() })
+            BigButton(tr("Create plan", "Lag program"), onClick = { replacePlan { vm.generateWithRules(); goToPlan() } })
             OutlinedButton(
-                onClick = { if (vm.ai.apiKey.isBlank()) goToSettings() else vm.generateWithAi() },
+                onClick = { if (vm.ai.apiKey.isBlank()) goToSettings() else replacePlan { vm.generateWithAi() } },
                 enabled = !vm.busy,
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(16.dp),
@@ -403,6 +527,19 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
                 Text(tr("2. Paste the reply from the chat", "2. Lim inn svaret fra chatten"))
             }
         }
+    }
+
+    confirmReplace?.let { create ->
+        ConfirmDialog(
+            title = tr("Replace the program?", "Erstatte programmet?"),
+            text = tr(
+                "You already have a program. It's replaced by the new one, including changes you've made to it. Your logs are kept.",
+                "Du har et program fra før. Det erstattes av det nye, også endringene du har gjort i det. Loggene dine beholdes.",
+            ),
+            confirmLabel = tr("Replace", "Erstatt"),
+            onConfirm = create,
+            onDismiss = { confirmReplace = null },
+        )
     }
 
     editWeights?.let { eq ->
@@ -515,7 +652,7 @@ private fun WeightsRow(e: Equipment, label: String, value: String, onEdit: () ->
                 when {
                     parsed.isEmpty() -> tr("Not set: tap to add", "Ikke lagt inn: trykk for å legge til")
                     parsed.size > 4 -> "${formatWeight(parsed.first())}–${formatWeight(parsed.last())} kg · ${parsed.size} " + tr("weights", "vekter")
-                    else -> parsed.joinToString(", ") { formatWeight(it) } + " kg"
+                    else -> parsed.joinToString(" · ") { formatWeight(it) } + " kg"
                 },
                 style = MaterialTheme.typography.titleSmall,
             )
@@ -583,7 +720,7 @@ private fun WeightsField(label: String, value: String, onChange: (String) -> Uni
                         "Brukes til å foreslå nøyaktig neste vekt når du går opp.",
                     )
                     parsed.isEmpty() -> tr("Couldn't read any weights.", "Fant ingen vekter.")
-                    else -> tr("Read as: ", "Tolket som: ") + parsed.joinToString(", ") { formatWeight(it) } + " kg"
+                    else -> tr("Read as: ", "Tolket som: ") + parsed.joinToString(" · ") { formatWeight(it) } + " kg"
                 },
             )
         },
@@ -619,8 +756,8 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
     val today = LocalDate.now()
     val doneThisWeek = logsThisWeek(vm.logs, today)
     val next = nextDay(plan, vm.logs, today)
-    var showHistory by remember { mutableStateOf(false) }
     var confirmNextBlock by remember { mutableStateOf(false) }
+    var confirmUndo by remember { mutableStateOf(false) }
     var showProgression by remember { mutableStateOf(false) }
 
     val weeksElapsed = remember(plan.createdAt) {
@@ -644,7 +781,7 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                 Text(tr("This week", "Denne uka"), style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    tr("${doneThisWeek.size} of ${plan.days.size} workouts", "${doneThisWeek.size} av ${plan.days.size} økter"),
+                    weekSummary(plan, vm.logs, today),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -654,17 +791,43 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
         if (next != null) {
             NextWorkoutCard(vm, next, onStart = { requestNotificationPermission(); vm.openGuided(next) })
         } else {
+            var chooseExtra by remember { mutableStateOf(false) }
+            val suggested = remember(plan, vm.logs) { extraDay(plan, vm.logs) }
+            // Trent i dag eller i går: minn om hvile (samme muskler trenger gjerne et par døgn).
+            val trainedRecently = vm.logs.any { it.date == today.toString() || it.date == today.minusDays(1).toString() }
             Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(tr("Week done", "Uka er i boks"), color = MaterialTheme.colorScheme.tertiary)
                     Text(tr("All workouts done this week", "Alle øktene er gjort denne uka"), style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        tr("Rest up. The plan starts over on Monday.", "Hvil godt. Programmet starter på nytt mandag."),
+                        tr(
+                            "Rest up, or take an extra workout if you have the time and energy. The plan starts over on Monday.",
+                            "Hvil godt, eller ta en ekstra økt hvis du har tid og lyst. Programmet starter på nytt mandag.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (suggested != null) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = { chooseExtra = true }, shape = RoundedCornerShape(14.dp)) {
+                            Icon(RiggIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tr("Extra workout", "Ekstra økt"))
+                        }
+                    }
                 }
             }
+            if (chooseExtra && suggested != null) {
+                ExtraWorkoutDialog(
+                    days = plan.days,
+                    suggested = suggested,
+                    trainedRecently = trainedRecently,
+                    onPick = { day -> chooseExtra = false; requestNotificationPermission(); vm.openGuided(day) },
+                    onDismiss = { chooseExtra = false },
+                )
+            }
         }
+
+        HiitCard(vm, onStart = requestNotificationPermission)
 
         nudgeFor(next ?: plan.days.first(), vm.logs, vm.profile)?.let { NudgeCard(it) }
 
@@ -703,7 +866,9 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
                 SectionLabel(tr("Done this week", "Gjort denne uka"))
                 doneThisWeek.forEach { log ->
                     Row(
-                        Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                            .clickable { vm.openHistory(log) }.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         CheckDot(28.dp)
@@ -747,8 +912,8 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
 
         if (vm.logs.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { showHistory = true }) { Text(tr("All history", "All historikk")) }
-                TextButton(onClick = { vm.undoLastLog() }) { Text(tr("Undo last log", "Angre siste logging")) }
+                TextButton(onClick = { vm.openHistory() }) { Text(tr("All history", "All historikk")) }
+                TextButton(onClick = { confirmUndo = true }) { Text(tr("Undo last log", "Angre siste logging")) }
             }
         }
 
@@ -762,8 +927,17 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
         )
     }
 
-    if (showHistory) {
-        HistoryDialog(logs = vm.logs, onDismiss = { showHistory = false }, onDelete = { vm.deleteLog(it) })
+    vm.logs.lastOrNull()?.takeIf { confirmUndo }?.let { last ->
+        ConfirmDialog(
+            title = tr("Remove the last log?", "Fjerne siste logging?"),
+            text = tr(
+                "“${last.dayTitle}” (${last.date}) is removed from the history. This can't be undone.",
+                "«${last.dayTitle}» (${last.date}) fjernes fra historikken. Det kan ikke angres.",
+            ),
+            confirmLabel = tr("Remove", "Fjern"),
+            onConfirm = { vm.undoLastLog() },
+            onDismiss = { confirmUndo = false },
+        )
     }
 
     if (confirmNextBlock) {
@@ -820,13 +994,72 @@ private fun WeekStrip(trained: Set<Int>, today: Int) {
     }
 }
 
+/** Velg hvilken dag i programmet du vil ta som ekstra økt. Forslaget er dagen det er lengst siden du tok. */
+@Composable
+private fun ExtraWorkoutDialog(
+    days: List<WorkoutDay>,
+    suggested: WorkoutDay,
+    trainedRecently: Boolean,
+    onPick: (WorkoutDay) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Extra workout", "Ekstra økt")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    tr(
+                        "Pick a day from your plan. It's logged like any other workout and counts this week.",
+                        "Velg en dag fra programmet. Den logges som en vanlig økt og teller med denne uka.",
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (trainedRecently) {
+                    Text(
+                        tr(
+                            "You trained today or yesterday. Muscles often need a couple of days, so go a little lighter if you're sore.",
+                            "Du trente i dag eller i går. Musklene trenger ofte et par døgn, så ta det litt roligere hvis du er støl.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall, color = colors.tertiary,
+                    )
+                }
+                days.forEach { day ->
+                    val isSuggested = day.title == suggested.title
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (isSuggested) colors.primaryContainer else colors.surfaceContainerHigh)
+                            .clickable { onPick(day) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(day.title, style = MaterialTheme.typography.titleMedium, color = if (isSuggested) colors.onPrimaryContainer else colors.onSurface)
+                            Text(
+                                (if (isSuggested) tr("Suggested · longest since last time · ", "Forslag · lengst siden sist · ") else "") +
+                                    tr("about ${estimateMinutes(day)} min", "ca. ${estimateMinutes(day)} min"),
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                            )
+                        }
+                        Icon(RiggIcons.Play, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel", "Avbryt")) } },
+    )
+}
+
 /** Kortet med neste økt: navn, omfang, figurene og én stor startknapp. */
 @Composable
 private fun NextWorkoutCard(vm: AppViewModel, day: WorkoutDay, onStart: () -> Unit) {
     val active = vm.sessionTimer?.dayTitle == day.title
     val minutes = remember(day) { estimateMinutes(day) }
-    val warmupMin = remember(day, vm.profile.equipment) { (warmupFor(day, vm.profile.equipment).sumOf { it.seconds } + 30) / 60 }
+    val warmupMin = remember(day, vm.profile.equipment, vm.logs.size) { (vm.warmupItems(day).sumOf { it.seconds } + 30) / 60 }
     val exercises = day.exercises.mapNotNull { ExerciseLibrary.get(it.exerciseId) }
+    var infoFor by remember { mutableStateOf<Exercise?>(null) }
+    infoFor?.let { ExerciseInfoDialog(it, onDismiss = { infoFor = null }) }
     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionLabel(if (active) tr("In progress", "Pågår") else tr("Next workout", "Neste økt"), color = MaterialTheme.colorScheme.tertiary)
@@ -842,7 +1075,7 @@ private fun NextWorkoutCard(vm: AppViewModel, day: WorkoutDay, onStart: () -> Un
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val shown = if (exercises.size > 6) exercises.take(5) else exercises
-                shown.forEach { ExerciseTile(it, size = 48.dp) }
+                shown.forEach { ex -> Box(Modifier.clip(RoundedCornerShape(14.dp)).clickable { infoFor = ex }) { ExerciseTile(ex, size = 48.dp) } }
                 if (exercises.size > shown.size) {
                     Box(
                         Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -876,48 +1109,6 @@ private fun NudgeCard(nudge: Nudge) {
     }
 }
 
-@Composable
-private fun HistoryDialog(logs: List<SessionLog>, onDismiss: () -> Unit, onDelete: (SessionLog) -> Unit) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text(tr("All workouts", "Alle økter"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                if (logs.isEmpty()) {
-                    Text(tr("No logged workouts yet.", "Ingen loggførte økter ennå."), style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
-                        logs.asReversed().forEach { log ->
-                            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                Column(Modifier.padding(10.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        val suffix = if (log.durationMin > 0) " · ${log.durationMin} min" else ""
-                                        Text("${log.date} · ${log.dayTitle}$suffix", fontWeight = FontWeight.Medium)
-                                        TextButton(onClick = { onDelete(log) }) { Text(tr("Delete", "Slett")) }
-                                    }
-                                    log.results.forEach { res ->
-                                        val name = ExerciseLibrary.get(res.exerciseId)?.name ?: res.exerciseId
-                                        val setsText = res.sets.joinToString(", ") { s ->
-                                            if (s.weightKg != null) "${formatWeight(s.weightKg)}kg×${s.reps}" else "${s.reps}"
-                                        }
-                                        Text(
-                                            "$name: $setsText",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(tr("Close", "Lukk")) }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermission: () -> Unit) {
@@ -941,7 +1132,7 @@ private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermis
                 if (doneThisWeek) CheckDot(24.dp)
             }
             if (expanded) {
-                val warmup = warmupFor(day, vm.profile.equipment)
+                val warmup = vm.warmupItems(day)
                 Text(
                     tr("Warm-up (~${(warmup.sumOf { it.seconds } + 30) / 60} min): ", "Oppvarming (~${(warmup.sumOf { it.seconds } + 30) / 60} min): ") +
                         warmup.joinToString(" · ") { it.name },
@@ -965,7 +1156,7 @@ private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermis
                             Text(ex?.name ?: pe.exerciseId, style = MaterialTheme.typography.titleSmall)
                         }
                         Text(
-                            "${pe.sets} × ${pe.reps}",
+                            "${pe.sets} × ${pe.reps}" + (ex?.perSideSuffix ?: ""),
                             Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 5.dp),
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -1012,11 +1203,15 @@ private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermis
             Card {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (ex != null) {
-                        ExerciseIllustration(ex, modifier = Modifier.size(160.dp), animate = true)
+                        ExerciseIllustration(ex, modifier = Modifier.size(detailFigureSize(ex)), animate = true)
                         Spacer(Modifier.height(12.dp))
                         Text(ex.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
-                        Text(tr("${pe.sets} ${if (pe.sets == 1) "set" else "sets"} × ${pe.reps} · rest ${pe.restSec} s", "${pe.sets} sett × ${pe.reps} · pause ${pe.restSec} sek"), style = MaterialTheme.typography.bodyMedium)
+                        Text(tr("${pe.sets} ${if (pe.sets == 1) "set" else "sets"} × ${pe.reps}${ex.perSideSuffix} · rest ${pe.restSec} s", "${pe.sets} sett × ${pe.reps}${ex.perSideSuffix} · pause ${pe.restSec} sek"), style = MaterialTheme.typography.bodyMedium)
+                        ex.perSideHint?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary, textAlign = TextAlign.Center)
+                        }
                         if (pe.tip.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(pe.tip, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
@@ -1195,45 +1390,74 @@ private fun LogSessionDialog(
     }
     var showConfirm by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(Modifier.fillMaxWidth()) {
+    val colors = MaterialTheme.colorScheme
+    // Et trykk utenfor skal ikke kaste alt man har fylt inn.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnClickOutside = false)) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = colors.surface)) {
             Column(
                 Modifier
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(tr("Log ${day.title}", "Logg ${day.title}"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Column {
+                    SectionLabel(tr("Log workout", "Logg økt"))
+                    Text(day.title, style = MaterialTheme.typography.headlineSmall)
+                }
                 day.exercises.forEach { pe ->
                     val ex = ExerciseLibrary.get(pe.exerciseId)
                     val (weighted, setsState) = state.getValue(pe.exerciseId)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(ex?.name ?: pe.exerciseId, fontWeight = FontWeight.Medium)
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.surfaceContainer).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (ex != null) {
+                                var showInfo by remember { mutableStateOf(false) }
+                                if (showInfo) ExerciseInfoDialog(ex, onDismiss = { showInfo = false })
+                                Box(Modifier.clip(RoundedCornerShape(15.dp)).clickable { showInfo = true }) { ExerciseTile(ex, size = 52.dp) }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                if (pe.group.isNotEmpty()) {
+                                    Text(tr("Superset ${pe.group}", "Supersett ${pe.group}"), style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
+                                }
+                                Text(ex?.name ?: pe.exerciseId, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    tr("Target ${pe.sets} × ${pe.reps}", "Mål ${pe.sets} × ${pe.reps}") + (ex?.perSideSuffix ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                         setsState.forEachIndexed { i, (repsState, weightState) ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(tr("Set ${i + 1}", "Sett ${i + 1}"), modifier = Modifier.width(56.dp), style = MaterialTheme.typography.bodySmall)
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
+                                    Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                                }
                                 OutlinedTextField(
                                     value = repsState.value,
                                     onValueChange = { repsState.value = it },
-                                    label = { Text(if (ex?.timed == true) tr("sec", "sek") else "reps") },
+                                    suffix = { Text(if (ex?.timed == true) tr("sec", "sek") else "reps", color = colors.onSurfaceVariant) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.width(90.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
                                 )
                                 if (weighted) {
+                                    Text("×", style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
                                     OutlinedTextField(
                                         value = weightState.value,
                                         onValueChange = { weightState.value = it },
-                                        label = { Text("kg") },
+                                        suffix = { Text("kg", color = colors.onSurfaceVariant) },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        modifier = Modifier.width(90.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
                         }
                     }
-                    HorizontalDivider()
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // "Lukk", ikke "Avbryt": økta og klokka fortsetter, bare skjemaet lukkes.
@@ -1251,15 +1475,14 @@ private fun LogSessionDialog(
             text = tr("This saves the results for “${day.title}” and stops the workout clock.", "Dette lagrer resultatene for «${day.title}» og avslutter øktklokka."),
             confirmLabel = tr("Log", "Loggfør"),
             onConfirm = {
-                val results = day.exercises.map { pe ->
+                // Tomme felt og 0 reps er sett som ikke ble gjort: de skal ikke telle som sett eller bli «forrige gang».
+                val results = day.exercises.mapNotNull { pe ->
                     val (_, setsState) = state.getValue(pe.exerciseId)
-                    val sets = setsState.map { (repsState, weightState) ->
-                        SetResult(
-                            reps = repsState.value.toIntOrNull() ?: 0,
-                            weightKg = weightState.value.replace(',', '.').toDoubleOrNull(),
-                        )
+                    val sets = setsState.mapNotNull { (repsState, weightState) ->
+                        val reps = repsState.value.trim().toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                        SetResult(reps, weightKg = weightState.value.trim().replace(',', '.').toDoubleOrNull())
                     }
-                    ExerciseResult(pe.exerciseId, sets)
+                    if (sets.isEmpty()) null else ExerciseResult(pe.exerciseId, sets)
                 }
                 onSave(results)
             },
@@ -1277,6 +1500,7 @@ private fun SettingsScreen(
     requestNotificationPermission: () -> Unit,
     exportData: () -> Unit,
     importData: () -> Unit,
+    pickBackupFile: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -1288,7 +1512,7 @@ private fun SettingsScreen(
 
         HorizontalDivider()
 
-        DataSection(exportData, importData)
+        DataSection(vm, exportData, importData, pickBackupFile)
 
         HorizontalDivider()
 
@@ -1299,27 +1523,87 @@ private fun SettingsScreen(
             HorizontalDivider()
         }
 
+        StravaSection(vm)
+
+        HorizontalDivider()
+
         AiSection(vm)
     }
 }
 
 @Composable
-private fun DataSection(exportData: () -> Unit, importData: () -> Unit) {
+private fun DataSection(vm: AppViewModel, exportData: () -> Unit, importData: () -> Unit, pickBackupFile: () -> Unit) {
+    val logCount = vm.logs.size
+    var confirmImport by remember { mutableStateOf(false) }
+    if (confirmImport) {
+        ConfirmDialog(
+            title = tr("Import from a file?", "Importere fra fil?"),
+            text = tr(
+                "The program, settings and all logs on this phone ($logCount) are replaced by what's in the file.",
+                "Programmet, oppsettet og alle loggene på telefonen ($logCount) erstattes av det som ligger i fila.",
+            ),
+            confirmLabel = tr("Choose file", "Velg fil"),
+            onConfirm = importData,
+            onDismiss = { confirmImport = false },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Data", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Backup", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             tr(
-                "Everything is stored only on this phone. Export to a file before switching phones, or as a simple backup.",
-                "Alt lagres kun lokalt på telefonen. Eksporter til fil før du bytter telefon, eller som en enkel backup.",
+                "Android backs up your program, settings and logs to your Google account about once a day, while the phone is " +
+                    "charging on Wi-Fi. They come back when you reinstall Rigg. This requires that backup is turned on in the phone's settings.",
+                "Android lagrer programmet, oppsettet og loggene i Google-kontoen din omtrent én gang i døgnet, når telefonen " +
+                    "lader på Wi-Fi. De kommer tilbake når du installerer Rigg på nytt. Det krever at sikkerhetskopiering er slått på i telefonens innstillinger.",
             ),
             style = MaterialTheme.typography.bodyMedium,
         )
+
+        Text(tr("Backup file", "Backup-fil"), style = MaterialTheme.typography.titleMedium)
+        val file = vm.backupFile
+        if (file == null) {
+            Text(
+                tr(
+                    "To be on the safe side, choose a file as well, for example in Google Drive. Rigg updates it by itself after each workout.",
+                    "Velg gjerne en fil i tillegg, for eksempel i Google Disk. Rigg oppdaterer den av seg selv etter hver økt.",
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = pickBackupFile, modifier = Modifier.fillMaxWidth()) { Text(tr("Choose backup file", "Velg backup-fil")) }
+        } else {
+            val saved = file.savedAtMs.takeIf { it > 0 }?.let {
+                java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                    .format(java.time.format.DateTimeFormatter.ofPattern(tr("MMM d, HH:mm", "d. MMM 'kl.' HH:mm"), java.util.Locale.getDefault()))
+            }
+            if (file.name.isNotBlank()) Text(file.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    file.pending && saved == null -> tr("Not updated yet.", "Ikke oppdatert ennå.")
+                    file.pending -> tr(
+                        "Couldn't update the file last time. Last updated $saved. Choose it again if this continues.",
+                        "Fikk ikke oppdatert fila sist. Sist oppdatert $saved. Velg den på nytt hvis det fortsetter.",
+                    )
+                    else -> tr("Last updated $saved", "Sist oppdatert $saved")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (file.pending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = pickBackupFile, modifier = Modifier.weight(1f)) { Text(tr("Change file", "Bytt fil")) }
+                OutlinedButton(onClick = { vm.stopBackupFile() }, modifier = Modifier.weight(1f)) { Text(tr("Turn off", "Slå av")) }
+            }
+        }
+
+        Text(tr("Move to another phone", "Flytte til en annen telefon"), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = exportData, modifier = Modifier.weight(1f)) { Text(tr("Export", "Eksporter")) }
-            OutlinedButton(onClick = importData, modifier = Modifier.weight(1f)) { Text(tr("Import", "Importer")) }
+            OutlinedButton(onClick = { if (logCount == 0) importData() else confirmImport = true }, modifier = Modifier.weight(1f)) { Text(tr("Import", "Importer")) }
         }
         Text(
-            tr("Your AI key is not included in the export.", "AI-nøkkelen din tas ikke med i eksporten."),
+            tr(
+                "Your AI key and Strava login are never included. Enter them again on a new phone.",
+                "AI-nøkkelen og Strava-innloggingen er aldri med. De må legges inn på nytt på en ny telefon.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1436,6 +1720,98 @@ private fun AiSection(vm: AppViewModel) {
     }
 }
 
+/** Valgfri opplasting til Strava, med riktige øvelser så muskelkartet stemmer. */
+@Composable
+private fun StravaSection(vm: AppViewModel) {
+    val context = LocalContext.current
+    val st = vm.strava
+    val colors = MaterialTheme.colorScheme
+    var clientId by remember(st.clientId) { mutableStateOf(st.clientId) }
+    var clientSecret by remember(st.clientSecret) { mutableStateOf(st.clientSecret) }
+    fun openUrl(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Strava", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            tr(
+                "Upload workouts to Strava with the right exercises, sets and weights, so the muscle map in Strava matches what you trained.",
+                "Last opp økter til Strava med riktige øvelser, sett og vekter, så muskelkartet i Strava stemmer med det du trente.",
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Use Strava upload", "Bruk opplasting til Strava"), Modifier.weight(1f))
+            Switch(checked = st.enabled, onCheckedChange = { vm.updateStrava(st.copy(enabled = it)) })
+        }
+        if (!st.enabled) return@Column
+
+        if (!st.connected) {
+            Text(
+                tr(
+                    "One-time setup:\n1. Create an API application at strava.com/settings/api. Enter localhost as \"Authorization Callback Domain\".\n2. Paste the Client ID and Client Secret here.\n3. Tap Connect and approve in Strava.",
+                    "Engangsoppsett:\n1. Lag en API-app på strava.com/settings/api. Skriv localhost under «Authorization Callback Domain».\n2. Lim inn Client ID og Client Secret her.\n3. Trykk Koble til og godkjenn i Strava.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            TextButton(onClick = { openUrl("https://www.strava.com/settings/api") }) {
+                Text(tr("Open strava.com/settings/api", "Åpne strava.com/settings/api"))
+            }
+            OutlinedTextField(
+                value = clientId,
+                onValueChange = { clientId = it.trim() },
+                label = { Text("Client ID") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = clientSecret,
+                onValueChange = { clientSecret = it.trim() },
+                label = { Text("Client Secret") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    vm.updateStrava(st.copy(clientId = clientId, clientSecret = clientSecret))
+                    openUrl(StravaClient.authorizeUri(clientId).toString())
+                },
+                enabled = clientId.isNotBlank() && clientSecret.isNotBlank(),
+            ) { Text(tr("Connect to Strava", "Koble til Strava")) }
+        } else {
+            Text(
+                tr("Connected", "Koblet til") + (st.athleteName.takeIf { it.isNotBlank() }?.let { tr(" as $it", " som $it") } ?: ""),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Upload automatically", "Last opp automatisk"))
+                    Text(
+                        tr(
+                            "When a workout is saved. Off: use the Strava button on the workout image.",
+                            "Når en økt lagres. Av: bruk Strava-knappen på øktbildet.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = st.autoUpload, onCheckedChange = { vm.updateStrava(st.copy(autoUpload = it)) })
+            }
+            TextButton(onClick = { vm.disconnectStrava() }) { Text(tr("Disconnect", "Koble fra")) }
+        }
+        Text(
+            tr(
+                "Your watch probably uploads the same workout too. Delete that copy in Strava (or don't record strength workouts on the watch), so it isn't counted twice.",
+                "Klokka laster sannsynligvis opp den samme økta også. Slett den kopien i Strava (eller ikke ta opp styrkeøkter på klokka), så den ikke telles dobbelt.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun HealthConnectSection(vm: AppViewModel) {
     val context = LocalContext.current
@@ -1451,9 +1827,20 @@ private fun HealthConnectSection(vm: AppViewModel) {
             note = tr("Permission wasn't granted.", "Tillatelsen ble ikke gitt.")
         }
     }
+    val hrLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        if (granted.containsAll(HealthConnectSync.heartRatePermissions)) {
+            note = null
+            vm.updateProfile(vm.profile.copy(heartRate = true))
+        } else {
+            note = tr("Permission wasn't granted.", "Tillatelsen ble ikke gitt.")
+        }
+    }
     // Er tillatelsen fjernet i Health Connect, slås bryteren av her også.
     LaunchedEffect(p.healthConnect) {
         if (p.healthConnect && !HealthConnectSync.hasPermission(context)) vm.updateProfile(vm.profile.copy(healthConnect = false))
+    }
+    LaunchedEffect(p.heartRate) {
+        if (p.heartRate && !HealthConnectSync.hasHeartRatePermission(context)) vm.updateProfile(vm.profile.copy(heartRate = false))
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1502,6 +1889,35 @@ private fun HealthConnectSection(vm: AppViewModel) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(tr("Heart rate in workouts", "Puls i øktene"))
+                Text(
+                    tr(
+                        "Reads heart rate from Health Connect (e.g. from a Garmin watch via Garmin Connect) for the time the workout lasted. Shown on the workout image and included in Strava uploads.",
+                        "Leser puls fra Health Connect (f.eks. fra Garmin-klokka via Garmin Connect) for tiden økta varte. Vises på øktbildet og blir med i opplastingen til Strava.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = p.heartRate,
+                onCheckedChange = { on ->
+                    when {
+                        !on -> vm.updateProfile(p.copy(heartRate = false))
+                        status == HealthConnectClient.SDK_AVAILABLE -> scope.launch {
+                            if (HealthConnectSync.hasHeartRatePermission(context)) {
+                                vm.updateProfile(vm.profile.copy(heartRate = true))
+                            } else {
+                                hrLauncher.launch(HealthConnectSync.heartRatePermissions + HealthConnectSync.workoutReadPermissions)
+                            }
+                        }
+                        else -> HealthConnectSync.openInstall(context)
+                    }
+                },
+            )
+        }
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
 }

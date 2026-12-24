@@ -2,8 +2,10 @@ package no.rigg.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.util.Locale
 
 class StatsTest {
     // Mandag 28. september 2026 er uke 40.
@@ -33,6 +35,54 @@ class StatsTest {
     }
 
     @Test
+    fun hiitAndExtraWorkoutsAreCountedSeparately() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("A", emptyList()), WorkoutDay("B", emptyList())))
+        val logs = listOf(log("2026-09-28", "A"), log("2026-09-29", Hiit.TITLE), log("2026-09-30", "A"))
+        assertEquals(1, planDaysDone(plan, logs, today))
+        assertEquals("B", nextDay(plan, logs, today)?.title)
+        val old = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("nb-NO"))
+            assertEquals("1 av 2 økter + 2 ekstra", weekSummary(plan, logs, today))
+            assertEquals("0 av 2 økter", weekSummary(plan, emptyList(), today))
+        } finally {
+            Locale.setDefault(old)
+        }
+    }
+
+    @Test
+    fun remindsOnlyWhenThereIsSomethingToDo() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("Bein", emptyList()), WorkoutDay("Rygg", emptyList())))
+        assertTrue("Bein" in reminderText(plan, emptyList(), today)!!)
+        assertTrue("Rygg" in reminderText(plan, listOf(log("2026-09-28", "Bein")), today)!!)
+        // Trent i dag (også HIIT), eller ferdig for uka: ingen påminnelse.
+        assertNull(reminderText(plan, listOf(log("2026-09-30", Hiit.TITLE)), today))
+        assertNull(reminderText(plan, listOf(log("2026-09-28", "Bein"), log("2026-09-29", "Rygg")), today))
+    }
+
+    @Test
+    fun oneSidedExercisesTakeTwiceAsLong() {
+        fun day(id: String) = WorkoutDay("A", listOf(PlannedExercise(id, 6, "10", 0)))
+        assertEquals(2 * estimateMinutes(day("goblet_squat")), estimateMinutes(day("db_lunge")))
+    }
+
+    @Test
+    fun weightsUseTheDecimalSignOfTheLanguage() {
+        val old = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("nb-NO"))
+            assertEquals("12,5", formatWeight(12.5))
+            assertEquals(listOf(12.5), parseWeights(formatWeight(12.5)))
+            Locale.setDefault(Locale.ENGLISH)
+            assertEquals("12.5", formatWeight(12.5))
+            assertEquals("10", formatWeight(10.0))
+            assertEquals("2.3", formatWeight(12.3 - 10))
+        } finally {
+            Locale.setDefault(old)
+        }
+    }
+
+    @Test
     fun streakCountsWholeWeeks() {
         assertEquals(0, weekStreak(emptyList(), today))
         // Ingen økt denne uka ennå: forrige ukes rekke står.
@@ -56,5 +106,60 @@ class StatsTest {
         assertEquals("+6 kg", progressDelta(listOf(ProgressPoint(d, 8.0, "kg"), ProgressPoint(d, 14.0, "kg"))))
         assertEquals("+5", progressDelta(listOf(ProgressPoint(d, 13.0, "reps"), ProgressPoint(d, 18.0, "reps"))))
         assertEquals("", progressDelta(listOf(ProgressPoint(d, 13.0, "reps"))))
+    }
+
+    @Test
+    fun extraDayIsTheOneLongestAgo() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("A", emptyList()), WorkoutDay("B", emptyList()), WorkoutDay("C", emptyList())))
+        // Aldri trent: først i programmet.
+        assertEquals("A", extraDay(plan, emptyList())?.title)
+        // C aldri trent: den.
+        assertEquals("C", extraDay(plan, listOf(log("2026-09-28", "A"), log("2026-09-29", "B")))?.title)
+        // Alle trent: den som er lengst siden (B).
+        assertEquals("B", extraDay(plan, listOf(log("2026-09-27", "B"), log("2026-09-28", "C"), log("2026-09-29", "A")))?.title)
+    }
+
+    @Test
+    fun muscleLoadUsesExerciseWeights() {
+        val l = SessionLog(
+            "2026-10-02", "A",
+            listOf(
+                ExerciseResult("goblet_squat", List(3) { SetResult(10, 12.0) }), // lår 1, sete 0,6, mage 0,3, rygg 0,2
+                ExerciseResult("pushup", listOf(SetResult(10))), // bryst 1, triceps 0,5, skuldre 0,4, mage 0,25
+            ),
+        )
+        val load = muscleLoad(l)
+        assertEquals(1f, load.getValue(Muscle.QUADS), 1e-5f)
+        assertEquals(0.6f, load.getValue(Muscle.GLUTES_HAMS), 1e-5f)
+        assertEquals(1f / 3f, load.getValue(Muscle.CHEST), 1e-5f)
+        assertEquals(0.4f / 3f, load.getValue(Muscle.SHOULDERS), 1e-5f)
+        assertEquals(listOf(Muscle.QUADS, Muscle.GLUTES_HAMS, Muscle.ABS), topMuscles(load))
+        assertEquals(emptyMap<Muscle, Float>(), muscleLoad(SessionLog("2026-10-02", "A")))
+    }
+
+    @Test
+    fun setWorkCountsTimeRepsAndRelativeWeight() {
+        assertEquals(1f, setWork(SetResult(45), timed = true, all = emptyList()), 1e-5f)
+        assertEquals(2f / 3f, setWork(SetResult(30), timed = true, all = emptyList()), 1e-5f)
+        assertEquals(1f, setWork(SetResult(10), timed = false, all = emptyList()), 1e-5f)
+        assertEquals(1.3f, setWork(SetResult(40), timed = false, all = emptyList()), 1e-5f)
+        val sets = listOf(SetResult(10, 10.0), SetResult(10, 20.0))
+        assertEquals(0.5f, setWork(sets[0], timed = false, all = sets), 1e-5f)
+        assertEquals(1f, setWork(sets[1], timed = false, all = sets), 1e-5f)
+        assertEquals(0f, setWork(SetResult(0), timed = false, all = emptyList()), 1e-5f)
+    }
+
+    @Test
+    fun everyExerciseHasMuscleWeights() {
+        assertEquals(emptyList<String>(), ExerciseLibrary.all.map { it.id }.filter { it !in MuscleWeights.ids })
+        assertEquals(emptyList<String>(), MuscleWeights.ids.filter { ExerciseLibrary.get(it) == null })
+    }
+
+    @Test
+    fun muscleLevelsAreThreeSteps() {
+        assertEquals(null, muscleLevel(0f))
+        assertEquals(MuscleLevel.LOW, muscleLevel(0.3f))
+        assertEquals(MuscleLevel.MEDIUM, muscleLevel(0.5f))
+        assertEquals(MuscleLevel.HIGH, muscleLevel(1f))
     }
 }

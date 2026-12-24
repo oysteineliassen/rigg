@@ -6,17 +6,27 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      emulator:
+        description: Prøv backup og gjenoppretting på en emulator (tar noen minutter ekstra)
+        type: boolean
+        default: false
+      rendre:
+        description: Rendre 3D-figurer i stedet for å bygge, f.eks. ["bb_bench","kb_swing"]
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
 # Et nytt bygg på samme gren avbryter det forrige, så bare det siste bruker minutter.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.rendre }}
   cancel-in-progress: true
 
 jobs:
   build:
+    if: ${{ !inputs.rendre }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,3 +80,107 @@ jobs:
           name: Rigg bygg ${{ github.run_number }}
           prerelease: true
           files: rigg-${{ github.run_number }}.apk
+
+  # Bare når det bes om det: tar backup, avinstallerer, installerer på nytt og sjekker at loggene er tilbake.
+  emulator:
+    if: github.event_name == 'workflow_dispatch' && inputs.emulator
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rigg-apk
+
+      - name: Slå på maskinvarestøtte for emulatoren
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Backup og gjenoppretting
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
+
+      # Små kopier i loggen, så de kan ses uten å laste ned noe.
+      - uses: actions/setup-python@v5
+        if: always()
+        with:
+          python-version: "3.12"
+
+      - name: Skjermbilder i loggen
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob("skjerm/*.png")):
+              im = Image.open(f).convert("RGB")
+              im.thumbnail((540, 1200))
+              b = io.BytesIO()
+              im.save(b, "JPEG", quality=70)
+              print("SKJERMBILDE", f, base64.b64encode(b.getvalue()).decode())
+          PY
+
+      - name: Skjermbilder
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skjermbilder
+          path: skjerm/
+          retention-days: 3
+
+  # Bare når det bes om det: rendrer 3D-figurene på hver sin maskin (ca. et kvarter, mot timer på én maskin).
+  rendre:
+    if: github.event_name == 'workflow_dispatch' && inputs.rendre
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        ovelse: ${{ fromJSON(inputs.rendre || '[]') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # Blender-modulen finnes bare for denne
+
+      - name: Blender og modellen
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 > /dev/null
+          python3 -m venv tools/3d/b3d
+          tools/3d/b3d/bin/pip install --quiet -r tools/3d/requirements.txt
+          tools/3d/hent_modell.sh
+
+      - name: Rendre
+        env:
+          OVELSE: ${{ matrix.ovelse }}
+        run: tools/3d/lag_app.sh "$OVELSE"
+
+      # Bildene er små nok til å ligge i loggen, så de kan hentes uten å laste ned noe.
+      - name: Bildene i loggen
+        env:
+          OVELSE: ${{ matrix.ovelse }}
+        run: |
+          for f in app/src/main/assets/figur3d/"$OVELSE"/*.webp; do
+            echo "RAMME $OVELSE $(basename "$f") $(base64 -w0 "$f")"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figur3d-${{ matrix.ovelse }}
+          path: app/src/main/assets/figur3d/${{ matrix.ovelse }}/
+          retention-days: 3

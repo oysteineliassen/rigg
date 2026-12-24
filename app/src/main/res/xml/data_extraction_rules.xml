@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 og nyere. Samme regel som backup_rules.xml: bare backup-fila, både til Google-kontoen og når data
+     kopieres rett over til en ny telefon. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="backup/rigg-backup.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="backup/rigg-backup.json" />
+    </device-transfer>
+</data-extraction-rules>
