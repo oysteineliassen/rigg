@@ -3,7 +3,7 @@
 Bruk: python3 pakk.py <mappe med anim_NN.png> <ut-mappe>
 """
 import glob, os, sys
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
 SRC, DST = sys.argv[1], sys.argv[2]
 SIZE = 560  # 49 rammer i full størrelse må få plass i minnet (SOURCE_PX i Figure3d.kt)
@@ -33,10 +33,20 @@ side = min(W, int(max(box[2] - box[0], box[3] - box[1]) * 1.09))
 x0, y0 = (max(0, min(W - side, (lo + hi - side) // 2)) for lo, hi in ((box[0], box[2]), (box[1], box[3])))
 crop = (x0, y0, x0 + side, y0 + side)
 os.makedirs(DST, exist_ok=True)
+# Skyggen tones ut mot kanten av bildet, ellers ses en strek der den kuttes når flisa har samme farge.
+f = side // 20
+fade = Image.new("L", (side, side), 0)
+d = ImageDraw.Draw(fade)
+for i in range(f + 1):
+    d.rectangle((i, i, side - 1 - i, side - 1 - i), fill=round(255 * (i / f) ** 2 * (3 - 2 * i / f)))
 for old in glob.glob(os.path.join(DST, "*.webp")):
     os.remove(old)
 for i, im in enumerate(frames):
     bg = Image.new("RGBA", (side, side), BG)
-    bg.alpha_composite(im.crop(crop))
+    im = im.crop(crop)
+    a = im.getchannel("A")
+    # Bare skyggen (halvgjennomsiktig), ikke figuren.
+    im.putalpha(Image.composite(a, ImageChops.multiply(a, fade), a.point(lambda v: 255 if v > 250 else 0)))
+    bg.alpha_composite(im)
     bg.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).save(os.path.join(DST, f"{i:02d}.webp"), quality=86, method=6)
 print(len(frames), "rammer ->", DST)

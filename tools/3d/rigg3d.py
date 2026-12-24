@@ -902,7 +902,7 @@ def ex_db_bench(s):
     for (side, sx), db in zip(SIDES, DB):
         sh = PB[f"upperarm01.{side}"].head.copy()
         l1, l2, hand = arm_lengths(side)
-        top = Vector((0.17 * sx, sh.y - 0.02, sh.z + (l1 + l2 + hand * 0.5) * 0.985))
+        top = Vector((0.19 * sx, sh.y - 0.02, sh.z + (l1 + l2 + hand * 0.5) * 0.985))
         # Nede: albuene litt under benken, underarmene loddrett, manualene på siden av brystet.
         low = Vector((0.43 * sx, sh.y - 0.12, chest_front(0.62, 0).z - 0.0))
         c = top.lerp(low, e)
@@ -1185,8 +1185,27 @@ def shot(s, path):
     bpy.ops.render.render(write_still=True)
 
 
+def gear_overlap(used):
+    """Hvor dypt utstyr går inn i annet utstyr eller i benken (cm)."""
+    worst = 0.0
+    for g in used:
+        pts = []
+        for c, a, r, h in g.solids():
+            u = a.orthogonal().normalized(); w = a.cross(u)
+            pts += [c + a * h * t + (u * math.cos(q) + w * math.sin(q)) * r * k for t in (-1, -.5, 0, .5, 1) for k in (0, .5, 1)
+                    for q in [i * math.pi / 8 for i in range(16)]]
+        for o in used:
+            if o is not g:
+                worst = max([worst] + [min(r - (p - c - a * (p - c).dot(a)).length, h - abs((p - c).dot(a))) for p in pts for c, a, r, h in o.solids()])
+        if any(not p.hide_render for p in BENCH.parts):
+            for p in pts:
+                q = p - BENCH.c
+                worst = max(worst, min(Bench.W / 2 - abs(q.x), Bench.L * BENCH.root.scale.y / 2 - abs(q.y), Bench.TOP - q.z, q.z - Bench.TOP + 0.075))
+    return round(worst * 100, 1)
+
+
 def check_arms():
-    """Måler om armer og hender går inn i overkroppen, om utstyret går inn i kroppen og om føttene går ned i gulvet
+    """Måler om armer og hender går inn i overkroppen, om utstyret går inn i kroppen eller annet utstyr, og om føttene går ned i gulvet
     (cm), for start, midt og slutt."""
     from mathutils.bvhtree import BVHTree
     mod.show_viewport = True
@@ -1228,7 +1247,7 @@ def check_arms():
                 gear[top] = max(gear.get(top, 0), round(depth * 100, 1))
         low = {sd: round((min(v.z for i, v in enumerate(vs) if bone_w(i, "foot", "toe") > 0.5 and v.x * sx > 0) - FEET_Z) * 100, 1) for sd, sx in SIDES}
         ev.to_mesh_clear()
-        print(f"KOLLISJON {EX} s={s}: arm/kropp {worst * 100:.1f} {by} | utstyr/kropp {gear} | fot over gulvet {low}")
+        print(f"KOLLISJON {EX} s={s}: arm/kropp {worst * 100:.1f} {by} | utstyr/kropp {gear} | utstyr/utstyr {gear_overlap(used)} | fot over gulvet {low}")
     for m in body.modifiers:
         if m.type != "SUBSURF":
             m.show_viewport = False
