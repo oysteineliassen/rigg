@@ -5,7 +5,8 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p modell/lokal
 B=https://raw.githubusercontent.com/makehumancommunity/makehuman/master/makehuman/data
-get() { curl -sSfL -o "$2" "$B/$1"; echo "  $2"; }
+# GitHub svarer av og til 503 når mange maskiner henter samtidig, så hver fil prøves flere ganger (1, 2, 4 ... sekunder imellom).
+get() { curl -sSfL --retry 6 --retry-all-errors -o "$2" "$B/$1"; echo "  $2"; }
 get 3dobjs/base.obj modell/base.obj
 get rigs/default.mhskel modell/default.mhskel
 get rigs/default_weights.mhw modell/default_weights.mhw

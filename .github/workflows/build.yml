@@ -21,7 +21,7 @@ permissions:
 
 # Et nytt bygg på samme gren avbryter det forrige, så bare det siste bruker minutter.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.rendre && 'rendre' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.rendre }}
   cancel-in-progress: true
 
 jobs:
