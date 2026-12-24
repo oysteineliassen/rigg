@@ -416,7 +416,7 @@ private fun SetView(vm: AppViewModel, day: WorkoutDay, steps: List<WorkStep>, st
         ) {
             var showInfo by remember { mutableStateOf(false) }
             if (showInfo) ExerciseInfoDialog(ex, onDismiss = { showInfo = false })
-            ExerciseIllustration(ex, modifier = Modifier.size(200.dp).clickable { showInfo = true }, animate = true)
+            ExerciseIllustration(ex, modifier = Modifier.size(if (Figures3d.has(ex.id)) 230.dp else 200.dp).clickable { showInfo = true }, animate = true)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -601,7 +601,7 @@ private fun HiitSetView(vm: AppViewModel, hiit: HiitSpec, steps: List<WorkStep>,
             Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(24.dp)).background(colors.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
-            ExerciseIllustration(ex, modifier = Modifier.size(200.dp).clickable { showInfo = true }, animate = true)
+            ExerciseIllustration(ex, modifier = Modifier.size(if (Figures3d.has(ex.id)) 230.dp else 200.dp).clickable { showInfo = true }, animate = true)
         }
         Text(ex.name, style = MaterialTheme.typography.headlineMedium)
 

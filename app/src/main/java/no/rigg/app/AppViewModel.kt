@@ -75,8 +75,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ReminderScheduler.scheduleAll(app, reminders)
             refreshWidget()
             error = tr(
-                "Welcome back! Your program and ${it.logs.size} workouts were restored from the backup.",
-                "Velkommen tilbake! Programmet og ${it.logs.size} økter er hentet fra backupen.",
+                "Welcome back! Your program and logs (${it.logs.size}) were restored from the backup.",
+                "Velkommen tilbake! Programmet og loggene (${it.logs.size}) er hentet fra backupen.",
             )
         }
     }

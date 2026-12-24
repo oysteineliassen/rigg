@@ -202,7 +202,7 @@ internal fun ExerciseInfoDialog(ex: Exercise, missing: String? = null, onDismiss
     Dialog(onDismissRequest = onDismiss) {
         Card {
             Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                ExerciseIllustration(ex, modifier = Modifier.size(160.dp), animate = true)
+                ExerciseIllustration(ex, modifier = Modifier.size(detailFigureSize(ex)), animate = true)
                 Spacer(Modifier.height(12.dp))
                 Text(ex.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))

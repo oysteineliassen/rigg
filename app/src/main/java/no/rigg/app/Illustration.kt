@@ -3505,6 +3505,9 @@ fun ExerciseIllustration(
     }
 }
 
+/** Størrelsen på figuren når man åpner en øvelse. 3D-figurene har mer å se på og får mer plass. */
+fun detailFigureSize(ex: Exercise): Dp = if (Figures3d.has(ex.id)) 220.dp else 160.dp
+
 /** Samme som over, men for en figur direkte (f.eks. oppvarmingsøvelser som ikke er i øvelsesbiblioteket). */
 @Composable
 fun ExerciseIllustration(

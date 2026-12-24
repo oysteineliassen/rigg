@@ -132,10 +132,16 @@ after = prefs()
 require("Emulatortest" in after and '"plan"' in after, "loggen og programmet er tilbake i appen")
 require(not any(s in after for s in SECRETS), "nøklene fulgte ikke med")
 
-# 3D-figuren i appen, til kontroll med øynene.
-if tap(r"^Øvelser\|") and tap("Goblet", scroll=25):
-    time.sleep(3)
-    for i in range(3):
-        shot(f"5-figur-{i}")
-        time.sleep(.6)
+# 3D-figurene i appen, til kontroll med øynene (testen stopper ikke på dette).
+if tap(r"^Øvelser\|"):
+    for name in ("Goblet", "Rumensk markløft med manualer"):
+        if not tap(name, scroll=25):
+            continue
+        for i in range(3):
+            shot(f"5-{name.split()[0]}-{i}")
+            time.sleep(.5)
+        sh("input keyevent BACK")
+        time.sleep(1)
+        for _ in range(12):
+            sh("input swipe 500 700 500 1900 150")
 print("Alt i orden")

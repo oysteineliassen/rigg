@@ -100,7 +100,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
+          disable-animations: false
           script: python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
 
       # Små kopier i loggen, så de kan ses uten å laste ned noe.
