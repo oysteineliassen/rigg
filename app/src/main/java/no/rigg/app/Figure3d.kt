@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -110,9 +111,11 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
         } else {
             remember { mutableFloatStateOf(0f) }
         }
+        // Skjermen oppdateres 60-120 ganger i sekundet, bildene 32. Tegn bare når det er et nytt bilde (sparer strøm).
+        val index by remember(frames, pos) { derivedStateOf { pos.value.toInt() % frames.size } }
         // Ingen overtoning mellom rammene: det ga dobbeltbilder når figuren beveger seg raskt. Mange rammer gir flyten.
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
-            drawFrame(frames[pos.value.toInt() % frames.size])
+            drawFrame(frames[index])
         }
     }
 }

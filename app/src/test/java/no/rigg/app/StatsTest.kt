@@ -2,8 +2,10 @@ package no.rigg.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.util.Locale
 
 class StatsTest {
     // Mandag 28. september 2026 er uke 40.
@@ -30,6 +32,54 @@ class StatsTest {
         assertNull(nextDay(plan, all, today))
         // Forrige uke teller ikke.
         assertEquals("A", nextDay(plan, listOf(log("2026-09-25", "A")), today)?.title)
+    }
+
+    @Test
+    fun hiitAndExtraWorkoutsAreCountedSeparately() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("A", emptyList()), WorkoutDay("B", emptyList())))
+        val logs = listOf(log("2026-09-28", "A"), log("2026-09-29", Hiit.TITLE), log("2026-09-30", "A"))
+        assertEquals(1, planDaysDone(plan, logs, today))
+        assertEquals("B", nextDay(plan, logs, today)?.title)
+        val old = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("nb-NO"))
+            assertEquals("1 av 2 økter + 2 ekstra", weekSummary(plan, logs, today))
+            assertEquals("0 av 2 økter", weekSummary(plan, emptyList(), today))
+        } finally {
+            Locale.setDefault(old)
+        }
+    }
+
+    @Test
+    fun remindsOnlyWhenThereIsSomethingToDo() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("Bein", emptyList()), WorkoutDay("Rygg", emptyList())))
+        assertTrue("Bein" in reminderText(plan, emptyList(), today)!!)
+        assertTrue("Rygg" in reminderText(plan, listOf(log("2026-09-28", "Bein")), today)!!)
+        // Trent i dag (også HIIT), eller ferdig for uka: ingen påminnelse.
+        assertNull(reminderText(plan, listOf(log("2026-09-30", Hiit.TITLE)), today))
+        assertNull(reminderText(plan, listOf(log("2026-09-28", "Bein"), log("2026-09-29", "Rygg")), today))
+    }
+
+    @Test
+    fun oneSidedExercisesTakeTwiceAsLong() {
+        fun day(id: String) = WorkoutDay("A", listOf(PlannedExercise(id, 6, "10", 0)))
+        assertEquals(2 * estimateMinutes(day("goblet_squat")), estimateMinutes(day("db_lunge")))
+    }
+
+    @Test
+    fun weightsUseTheDecimalSignOfTheLanguage() {
+        val old = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("nb-NO"))
+            assertEquals("12,5", formatWeight(12.5))
+            assertEquals(listOf(12.5), parseWeights(formatWeight(12.5)))
+            Locale.setDefault(Locale.ENGLISH)
+            assertEquals("12.5", formatWeight(12.5))
+            assertEquals("10", formatWeight(10.0))
+            assertEquals("2.3", formatWeight(12.3 - 10))
+        } finally {
+            Locale.setDefault(old)
+        }
     }
 
     @Test

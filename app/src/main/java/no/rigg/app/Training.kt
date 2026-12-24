@@ -256,6 +256,26 @@ fun sessionSteps(day: WorkoutDay): List<WorkStep> {
     return steps
 }
 
+/** Om en påbegynt økt kan fortsette: dagen står i programmet, eller den er lagret i selve økta (HIIT). */
+fun canContinue(g: GuidedWorkout, plan: Plan?): Boolean =
+    g.day != null || plan?.days?.any { it.title == g.dayTitle } == true
+
+/**
+ * Settene fra øktmodus som resultater til loggen, i rekkefølgen øvelsene står i dagen. Hvert sett føres på øvelsen
+ * det ble gjort med, også når øvelsen er byttet ut i programmet midt i økta.
+ */
+fun guidedResults(done: List<DoneSet>): List<ExerciseResult> =
+    done.sortedWith(compareBy({ it.slot }, { it.setIndex }))
+        .groupBy { it.slot to it.exerciseId }
+        .map { (key, sets) -> ExerciseResult(key.second, sets.map { SetResult(it.reps, it.weightKg) }) }
+
+/** Går det lengre tid enn dette fra siste sett til økta lagres, ble den nok glemt. */
+private const val FORGOTTEN_MS = 30 * 60_000L
+
+/** Når økta sluttet: nå, eller ved siste sett hvis man glemte å lagre den. */
+fun sessionEndMs(nowMs: Long, lastSetAtMs: Long): Long =
+    if (lastSetAtMs > 0 && nowMs - lastSetAtMs > FORGOTTEN_MS) lastSetAtMs else nowMs
+
 /** Stegene fra [from] til og med det første som har pause etter seg (maks [max]). */
 fun stepsUntilRest(steps: List<WorkStep>, from: Int, max: Int = 4): List<WorkStep> {
     val out = mutableListOf<WorkStep>()
@@ -283,14 +303,16 @@ fun setTarget(ex: Exercise, pe: PlannedExercise, setIndex: Int, logs: List<Sessi
     val lastWeight = last?.sets?.mapNotNull { it.weightKg }?.maxOrNull()
     val allHitTop = last != null && last.sets.all { it.reps >= range.last }
     val matchLast = maxOf(range.first, lastSet?.reps ?: range.first)
+    // Over toppen av intervallet sist, og ingenting tyngre å gå til: ikke foreslå færre enn man klarte.
+    val atTop = maxOf(range.last, matchLast)
     return when {
         last == null -> SetTarget(range.first, null)
-        ex.timed -> SetTarget(if (allHitTop) range.last else matchLast, null)
+        ex.timed -> SetTarget(if (allHitTop) atTop else matchLast, null)
         ex.isWeighted() && allHitTop -> {
             val next = nextWeightUp(lastWeight, weights)
-            if (next != null) SetTarget(range.first, next) else SetTarget(range.last, lastWeight)
+            if (next != null) SetTarget(range.first, next) else SetTarget(atTop, lastWeight)
         }
-        allHitTop -> SetTarget(range.last, lastWeight)
+        allHitTop -> SetTarget(atTop, lastWeight)
         else -> SetTarget(matchLast, lastSet?.weightKg ?: lastWeight)
     }
 }

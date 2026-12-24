@@ -7,9 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
 
 /**
  * Enkel widget: viser programnavn og ukens fremgang, åpner appen ved trykk.
@@ -37,13 +35,10 @@ class WorkoutWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_title, "Rigg")
                 views.setTextViewText(R.id.widget_subtitle, tr("No program yet", "Ingen program ennå"))
             } else {
-                val weekStart = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                val done = logs.count { runCatching { !LocalDate.parse(it.date).isBefore(weekStart) }.getOrDefault(false) }
                 views.setTextViewText(R.id.widget_title, plan.name)
-                val total = plan.days.size
                 views.setTextViewText(
                     R.id.widget_subtitle,
-                    tr("This week: $done/$total ${if (total == 1) "workout" else "workouts"}", "Denne uka: $done/$total økter"),
+                    tr("This week: ", "Denne uka: ") + weekSummary(plan, logs, LocalDate.now()),
                 )
             }
 

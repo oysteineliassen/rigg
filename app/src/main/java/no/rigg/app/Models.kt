@@ -202,6 +202,8 @@ data class GuidedWorkout(
     val warmupIndex: Int = 0, // oppvarmingsøvelsen man er på, så den ikke starter på nytt når øktmodus åpnes igjen
     /** Selve økta når den ikke står i programmet (HIIT-økter lages for anledningen). */
     val day: WorkoutDay? = null,
+    /** Når siste sett ble gjort (0 = ingen ennå). Brukes som slutt hvis man glemmer å lagre økta. */
+    val lastSetAtMs: Long = 0,
 )
 
 /** Alt appen lagrer, samlet til én fil for backup/eksport. Ekskluderer AI-nøkkelen med vilje. */

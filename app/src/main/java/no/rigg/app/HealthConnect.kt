@@ -34,7 +34,7 @@ import java.time.ZoneId
 /**
  * Skriver fullførte økter til Health Connect (styrketrening, med start, slutt og dagens navn),
  * så de dukker opp i andre helse- og treningsapper. Kan også lese puls (f.eks. fra Garmin-klokka) for tidsrommet
- * en økt varte, hvis du slår det på. Det er den eneste lesingen appen gjør.
+ * en økt varte, hvis du slår det på, og klokkas styrkeøkter for å finne tiden til eldre logger.
  */
 object HealthConnectSync {
     val permissions: Set<String> = setOf(HealthPermission.getWritePermission(ExerciseSessionRecord::class))
@@ -155,12 +155,18 @@ class HealthPrivacyActivity : ComponentActivity() {
                         Text(tr("Rigg and Health Connect", "Rigg og Health Connect"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Text(
                             tr(
-                                "Rigg only writes data: when you log a workout that was timed with the workout clock, " +
-                                    "Rigg saves a strength training session (start, end and the day's name) to Health Connect. " +
-                                    "Rigg doesn't read anything from Health Connect and doesn't send data anywhere else.",
-                                "Rigg skriver bare: når du logger en økt som er tatt tid på med øktklokka, lagrer Rigg en " +
-                                    "styrketreningsøkt (start, slutt og navnet på dagen) i Health Connect. Rigg leser ingenting " +
-                                    "fra Health Connect og sender ikke data noe annet sted.",
+                                "What Rigg writes: when you log a workout that was timed with the workout clock, Rigg saves a " +
+                                    "workout (start, end and the day's name) to Health Connect.\n\n" +
+                                    "What Rigg reads, if you turn it on: heart rate for the time a workout lasted, and the start and " +
+                                    "end of strength workouts from your watch (to find the time of older logs).\n\n" +
+                                    "The data stays on the phone. The exception is Strava: if you've connected it, heart rate is " +
+                                    "included in the workouts you upload there.",
+                                "Rigg skriver: når du logger en økt som er tatt tid på med øktklokka, lagrer Rigg en økt " +
+                                    "(start, slutt og navnet på dagen) i Health Connect.\n\n" +
+                                    "Rigg leser, hvis du slår det på: puls for tiden en økt varte, og start og slutt på styrkeøkter " +
+                                    "fra klokka (for å finne klokkeslettet til eldre logger).\n\n" +
+                                    "Dataene blir på telefonen. Unntaket er Strava: har du koblet til det, blir pulsen med i øktene " +
+                                    "du laster opp dit.",
                             ),
                         )
                         Text(

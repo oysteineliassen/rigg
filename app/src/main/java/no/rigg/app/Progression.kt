@@ -40,9 +40,15 @@ fun parseRepRange(text: String): IntRange? {
     }
 }
 
-/** Formaterer en vekt uten unødvendige desimaler, f.eks. 10.0 -> "10", 12.5 -> "12.5". */
-fun formatWeight(kg: Double): String =
-    if (kg == kg.toLong().toDouble()) kg.toLong().toString() else kg.toString()
+/** Formaterer en vekt uten unødvendige desimaler: 10.0 -> "10", 12.5 -> "12.5" (norsk: "12,5"). */
+fun formatWeight(kg: Double): String {
+    val r = Math.round(kg * 100) / 100.0 // differanser som 12.3 - 10 blir ellers 2.3000000000000007
+    return when {
+        r == r.toLong().toDouble() -> r.toLong().toString()
+        Lang.isNorwegian -> r.toString().replace('.', ',')
+        else -> r.toString()
+    }
+}
 
 /**
  * Gir konkrete forslag til neste økt basert på hva som faktisk ble logget sist,

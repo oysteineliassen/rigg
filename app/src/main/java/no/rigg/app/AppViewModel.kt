@@ -28,6 +28,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var warnings by mutableStateOf<List<String>>(emptyList()); private set
     var busy by mutableStateOf(false); private set
+    /** Kort beskjed nederst på skjermen: en feil, eller noe man bør vite. */
     var error by mutableStateOf<String?>(null); private set
 
     /** Øktmodus: økta som gjennomføres sett for sett, og om skjermen for den vises akkurat nå. */
@@ -50,6 +51,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var shareLog by mutableStateOf<SessionLog?>(null)
 
     init {
+        val savedSession = store.loadActiveSession() // før init, som forkaster klokka til økter eldre enn 12 timer
         WorkoutTimers.init(app)
         // Oppvarming eller tidssett som teller ned til null (også mens øktmodus er skjult): gå videre.
         viewModelScope.launch {
@@ -65,7 +67,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         dropOrphanSession()
         // Øktmodus uten øktklokke er en gammel, glemt økt (klokka forkastes etter 12 timer).
-        if (guided != null && WorkoutTimers.session == null) saveGuided(null)
+        if (guided != null && WorkoutTimers.session == null) saveForgotten(savedSession)
         // Hvis Android lukket appen midt i en økt: få tjenesten og varselet tilbake.
         if (WorkoutTimers.isActive) WorkoutTimers.ensureService(app)
     }
@@ -83,15 +85,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshWidget() = WorkoutWidgetProvider.updateAll(getApplication())
 
-    /** Hvis programmet byttes midt i en økt, finnes ikke dagen (og Avbryt-knappen) lenger: stopp klokka. */
+    /**
+     * Hvis programmet byttes midt i en økt, finnes ikke dagen (og Avbryt-knappen) lenger: stopp klokka.
+     * HIIT-økter står aldri i programmet, men er lagret i selve økta og fortsetter.
+     */
     private fun dropOrphanSession() {
-        val g = guided
-        if (g != null && plan?.days?.none { it.title == g.dayTitle } != false) saveGuided(null)
+        val g = guided?.takeIf { canContinue(it, plan) }
+        if (guided != null && g == null) saveGuided(null)
         val s = WorkoutTimers.session ?: return
-        if (plan?.days?.none { it.title == s.dayTitle } != false) stopSession()
+        if (s.dayTitle != g?.dayTitle && plan?.days?.any { it.title == s.dayTitle } != true) stopSession()
+    }
+
+    /** Settene i en økt som ble glemt (ikke lagret på over 12 timer) legges i historikken, på dagen den ble gjort. */
+    private fun saveForgotten(session: ActiveSession?) {
+        val g = guided ?: return
+        val day = dayFor(g)
+        saveGuided(null)
+        if (day == null || g.done.isEmpty() || session == null || session.dayTitle != g.dayTitle) return
+        val end = g.lastSetAtMs.takeIf { it > session.startedAtMs } ?: (session.startedAtMs + estimateMinutes(day) * 60_000L)
+        logs = logs + SessionLog(
+            dateOf(session.startedAtMs), g.dayTitle, guidedResults(g.done),
+            durationMin = ((session.elapsedMs(end) + 30_000) / 60_000).toInt(),
+            startedAtMs = session.startedAtMs,
+            endedAtMs = end,
+            hiit = day.hiit != null,
+        )
+        store.saveLogs(logs)
+        refreshWidget()
+        error = tr(
+            "“${g.dayTitle}” was never saved, so Rigg has added it to your history.",
+            "«${g.dayTitle}» ble aldri lagret, så Rigg har lagt den i historikken.",
+        )
+    }
+
+    private fun dateOf(ms: Long): String =
+        java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+
+    /** Før programmet byttes ut: sett som er gjort i en påbegynt økt lagres, i stedet for å bli borte med programmet. */
+    private fun savePlannedWorkout() {
+        val g = guided?.takeIf { it.day == null } ?: return
+        val day = dayFor(g)
+        if (day != null && g.done.isNotEmpty()) finishGuided(day) else discardGuided()
     }
 
     private fun setPlan(g: Generated) {
+        savePlannedWorkout()
         plan = g.plan.copy(createdAt = LocalDate.now().toString())
         warnings = g.warnings
         planVersion++
@@ -133,11 +171,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun logSession(dayTitle: String, results: List<ExerciseResult> = emptyList(), hiit: Boolean = false) {
         // Bruker øktklokka hvis den kjører for denne dagen, ellers 0 (ukjent varighet).
         val running = sessionTimer?.takeIf { it.dayTitle == dayTitle }
-        val durationMin = running?.let { (it.elapsedSec() + 30) / 60 } ?: 0
+        val end = sessionEndMs(System.currentTimeMillis(), guided?.takeIf { it.dayTitle == dayTitle }?.lastSetAtMs ?: 0)
+        val durationMin = running?.let { (it.elapsedSec(end) + 30) / 60 } ?: 0
         val log = SessionLog(
-            LocalDate.now().toString(), dayTitle, results, durationMin,
+            // Dagen økta startet, også når den varer over midnatt.
+            running?.let { dateOf(it.startedAtMs) } ?: LocalDate.now().toString(), dayTitle, results, durationMin,
             startedAtMs = running?.startedAtMs ?: 0,
-            endedAtMs = if (running != null) System.currentTimeMillis() else 0,
+            endedAtMs = if (running != null) end else 0,
             hiit = hiit,
         )
         val updated = logs + log
@@ -147,19 +187,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 // Venter litt på pulsen fra klokka før opplastingen, så den kommer med.
                 strava.ready && strava.autoUpload -> uploadToStrava(log, waitForHeartRate = profile.heartRate)
-                profile.heartRate -> fetchHeartRate(log)
+                profile.heartRate -> fetchHeartRate(log, waitForWatch = true)
             }
         }
         store.saveLogs(updated)
         if (running != null) stopSession()
         if (guided?.dayTitle == dayTitle) saveGuided(null)
         refreshWidget()
-        if (running != null && durationMin > 0 && profile.healthConnect) writeToHealthConnect(dayTitle, running.startedAtMs, hiit)
+        if (running != null && durationMin > 0 && profile.healthConnect) writeToHealthConnect(dayTitle, running.startedAtMs, end, hiit)
     }
 
-    private fun writeToHealthConnect(title: String, startedAtMs: Long, hiit: Boolean) {
+    private fun writeToHealthConnect(title: String, startedAtMs: Long, endedAtMs: Long, hiit: Boolean) {
         val start = java.time.Instant.ofEpochMilli(startedAtMs)
-        val end = java.time.Instant.now()
+        val end = java.time.Instant.ofEpochMilli(endedAtMs)
         viewModelScope.launch {
             HealthConnectSync.writeWorkout(getApplication(), title, start, end, hiit).onFailure {
                 error = tr("Couldn't save the workout to Health Connect: ${it.message}", "Kunne ikke lagre økta i Health Connect: ${it.message}")
@@ -304,7 +344,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val slot = step.exerciseNo - 1
         val done = g.done.filterNot { it.slot == slot && it.setIndex == step.setIndex } +
             DoneSet(step.pe.exerciseId, slot, step.setIndex, value, weightKg)
-        saveGuided(g.copy(step = stepIndex + 1, done = done))
+        saveGuided(g.copy(step = stepIndex + 1, done = done, lastSetAtMs = System.currentTimeMillis()))
         if (step.restAfter > 0 && stepIndex + 1 < steps.size) startRestTimer(step.restAfter)
     }
 
@@ -347,10 +387,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Lagrer settene som er gjort som en vanlig logg, og avslutter økta. */
     fun finishGuided(day: WorkoutDay) {
         val g = guided ?: return
-        val results = day.exercises.mapIndexedNotNull { slot, pe ->
-            val sets = g.done.filter { it.slot == slot }.sortedBy { it.setIndex }.map { SetResult(it.reps, it.weightKg) }
-            if (sets.isEmpty()) null else ExerciseResult(pe.exerciseId, sets)
-        }
+        val results = guidedResults(g.done)
         stopRestTimer()
         stopWork()
         logSession(day.title, results, hiit = day.hiit != null)
@@ -368,8 +405,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startNextBlock() {
         val current = plan ?: return
-        // Øvelsene byttes ut, så en påbegynt økt i øktmodus passer ikke lenger.
-        if (guided != null) saveGuided(null)
+        savePlannedWorkout() // først, så settene teller med når blokka lages
         setPlan(nextBlock(current, logs, profile))
     }
 
@@ -481,16 +517,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return HealthConnectSync.readHeartRate(getApplication(), java.time.Instant.ofEpochMilli(start), java.time.Instant.ofEpochMilli(end))
     }
 
-    /** Henter puls til en logget økt og lagrer snitt og maks i loggen. Returnerer målingene. */
-    fun fetchHeartRate(log: SessionLog) {
+    /**
+     * Henter puls til en logget økt og lagrer snitt og maks i loggen. [waitForWatch]: rett etter økta har klokka
+     * sjelden rukket å synke, så da prøves det i opptil fem minutter uten å melde feil om den ikke kommer.
+     */
+    fun fetchHeartRate(log: SessionLog, waitForWatch: Boolean = false) {
         val key = logKey(log)
         if (key in heartRateLoading) return
         heartRateLoading = heartRateLoading + key
         viewModelScope.launch {
-            val samples = heartRateFor(log)
+            var samples = heartRateFor(log)
+            if (waitForWatch) repeat(10) {
+                if (samples.isNotEmpty()) return@repeat
+                kotlinx.coroutines.delay(30_000)
+                samples = heartRateFor(log)
+            }
             heartRateLoading = heartRateLoading - key
             if (samples.isEmpty()) {
-                error = tr(
+                if (!waitForWatch) error = tr(
                     "No heart rate found for this workout in Health Connect yet. Sync the watch and try again.",
                     "Fant ingen puls for denne økta i Health Connect ennå. Synk klokka og prøv igjen.",
                 )
@@ -535,11 +579,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Laster opp økta til Strava som FIT-fil med riktige øvelser (og puls, hvis den finnes). Status havner i
-     * [stravaUploads]. Med [waitForHeartRate] ventes det opptil fem minutter på at klokka har synket pulsen til
-     * Health Connect; finnes den fortsatt ikke, lastes økta opp uten.
-     */
     /** Sjekker om økta (lastet opp tidligere) fortsatt ligger på Strava, før den eventuelt lastes opp igjen. */
     fun checkStravaActivity(activityId: Long, onResult: (StravaClient.ActivityStatus) -> Unit) {
         viewModelScope.launch {
@@ -553,6 +592,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Laster opp økta til Strava som FIT-fil med riktige øvelser (og puls, hvis den finnes). Status havner i
+     * [stravaUploads]. Med [waitForHeartRate] ventes det opptil fem minutter på at klokka har synket pulsen til
+     * Health Connect; finnes den fortsatt ikke, lastes økta opp uten.
+     *
      * [reupload]: lastes opp på nytt (f.eks. etter at aktiviteten ble slettet i Strava). Får en ny external_id,
      * ellers kan Strava avvise den som en kopi av den gamle.
      */
@@ -661,7 +704,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportTo(uri: Uri) {
         runCatching {
-            getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(exportJson().toByteArray()) }
+            val resolver = getApplication<Application>().contentResolver
+            // "wt" tømmer fila først. Med bare "w" kan resten av en eldre, lengre backup bli liggende igjen og
+            // ødelegge den nye. Noen lagringsapper kjenner ikke "wt"; da brukes standarden.
+            val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
+            out?.use { it.write(exportJson().toByteArray()) }
                 ?: throw IllegalStateException(tr("Couldn't get write access to the file", "Fikk ikke skrivetilgang til filen"))
         }.onFailure { error = tr("Export failed: ${it.message}", "Kunne ikke eksportere: ${it.message}") }
     }

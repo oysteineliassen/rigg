@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -82,8 +84,9 @@ class MainActivity : ComponentActivity() {
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
-                    exportData = { exportLauncher.launch("rigg-backup.json") },
-                    importData = { importLauncher.launch(arrayOf("application/json")) },
+                    exportData = { exportLauncher.launch("rigg-backup-${LocalDate.now()}.json") },
+                    // Noen filapper kjenner ikke igjen .json og oppgir en annen filtype, så fila ville vært grået ut.
+                    importData = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*")) },
                 )
             }
         }
@@ -148,7 +151,7 @@ private fun App(
     exportData: () -> Unit,
     importData: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(if (vm.plan != null) Tab.PLAN else Tab.SETUP) }
+    var tab by rememberSaveable { mutableStateOf(if (vm.plan != null) Tab.PLAN else Tab.SETUP) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm.error) {
@@ -364,6 +367,11 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
     var copied by remember { mutableStateOf(false) }
     var moreOptions by remember { mutableStateOf(false) }
     var editWeights by remember { mutableStateOf<Equipment?>(null) }
+    // Har man et program fra før, spørres det før det erstattes (og endringene man har gjort i det blir borte).
+    var confirmReplace by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun replacePlan(create: () -> Unit) {
+        if (vm.plan == null) create() else confirmReplace = create
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -438,9 +446,9 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigButton(tr("Create plan", "Lag program"), onClick = { vm.generateWithRules(); goToPlan() })
+            BigButton(tr("Create plan", "Lag program"), onClick = { replacePlan { vm.generateWithRules(); goToPlan() } })
             OutlinedButton(
-                onClick = { if (vm.ai.apiKey.isBlank()) goToSettings() else vm.generateWithAi() },
+                onClick = { if (vm.ai.apiKey.isBlank()) goToSettings() else replacePlan { vm.generateWithAi() } },
                 enabled = !vm.busy,
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(16.dp),
@@ -505,6 +513,19 @@ private fun SetupScreen(vm: AppViewModel, goToPlan: () -> Unit, goToSettings: ()
                 Text(tr("2. Paste the reply from the chat", "2. Lim inn svaret fra chatten"))
             }
         }
+    }
+
+    confirmReplace?.let { create ->
+        ConfirmDialog(
+            title = tr("Replace the program?", "Erstatte programmet?"),
+            text = tr(
+                "You already have a program. It's replaced by the new one, including changes you've made to it. Your logs are kept.",
+                "Du har et program fra før. Det erstattes av det nye, også endringene du har gjort i det. Loggene dine beholdes.",
+            ),
+            confirmLabel = tr("Replace", "Erstatt"),
+            onConfirm = create,
+            onDismiss = { confirmReplace = null },
+        )
     }
 
     editWeights?.let { eq ->
@@ -617,7 +638,7 @@ private fun WeightsRow(e: Equipment, label: String, value: String, onEdit: () ->
                 when {
                     parsed.isEmpty() -> tr("Not set: tap to add", "Ikke lagt inn: trykk for å legge til")
                     parsed.size > 4 -> "${formatWeight(parsed.first())}–${formatWeight(parsed.last())} kg · ${parsed.size} " + tr("weights", "vekter")
-                    else -> parsed.joinToString(", ") { formatWeight(it) } + " kg"
+                    else -> parsed.joinToString(" · ") { formatWeight(it) } + " kg"
                 },
                 style = MaterialTheme.typography.titleSmall,
             )
@@ -685,7 +706,7 @@ private fun WeightsField(label: String, value: String, onChange: (String) -> Uni
                         "Brukes til å foreslå nøyaktig neste vekt når du går opp.",
                     )
                     parsed.isEmpty() -> tr("Couldn't read any weights.", "Fant ingen vekter.")
-                    else -> tr("Read as: ", "Tolket som: ") + parsed.joinToString(", ") { formatWeight(it) } + " kg"
+                    else -> tr("Read as: ", "Tolket som: ") + parsed.joinToString(" · ") { formatWeight(it) } + " kg"
                 },
             )
         },
@@ -722,6 +743,7 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
     val doneThisWeek = logsThisWeek(vm.logs, today)
     val next = nextDay(plan, vm.logs, today)
     var confirmNextBlock by remember { mutableStateOf(false) }
+    var confirmUndo by remember { mutableStateOf(false) }
     var showProgression by remember { mutableStateOf(false) }
 
     val weeksElapsed = remember(plan.createdAt) {
@@ -745,7 +767,7 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                 Text(tr("This week", "Denne uka"), style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    tr("${doneThisWeek.size} of ${plan.days.size} workouts", "${doneThisWeek.size} av ${plan.days.size} økter"),
+                    weekSummary(plan, vm.logs, today),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -877,7 +899,7 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
         if (vm.logs.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { vm.openHistory() }) { Text(tr("All history", "All historikk")) }
-                TextButton(onClick = { vm.undoLastLog() }) { Text(tr("Undo last log", "Angre siste logging")) }
+                TextButton(onClick = { confirmUndo = true }) { Text(tr("Undo last log", "Angre siste logging")) }
             }
         }
 
@@ -891,6 +913,18 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
         )
     }
 
+    vm.logs.lastOrNull()?.takeIf { confirmUndo }?.let { last ->
+        ConfirmDialog(
+            title = tr("Remove the last log?", "Fjerne siste logging?"),
+            text = tr(
+                "“${last.dayTitle}” (${last.date}) is removed from the history. This can't be undone.",
+                "«${last.dayTitle}» (${last.date}) fjernes fra historikken. Det kan ikke angres.",
+            ),
+            confirmLabel = tr("Remove", "Fjern"),
+            onConfirm = { vm.undoLastLog() },
+            onDismiss = { confirmUndo = false },
+        )
+    }
 
     if (confirmNextBlock) {
         ConfirmDialog(
@@ -1343,7 +1377,8 @@ private fun LogSessionDialog(
     var showConfirm by remember { mutableStateOf(false) }
 
     val colors = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = onDismiss) {
+    // Et trykk utenfor skal ikke kaste alt man har fylt inn.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnClickOutside = false)) {
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = colors.surface)) {
             Column(
                 Modifier
@@ -1426,15 +1461,14 @@ private fun LogSessionDialog(
             text = tr("This saves the results for “${day.title}” and stops the workout clock.", "Dette lagrer resultatene for «${day.title}» og avslutter øktklokka."),
             confirmLabel = tr("Log", "Loggfør"),
             onConfirm = {
-                val results = day.exercises.map { pe ->
+                // Tomme felt og 0 reps er sett som ikke ble gjort: de skal ikke telle som sett eller bli «forrige gang».
+                val results = day.exercises.mapNotNull { pe ->
                     val (_, setsState) = state.getValue(pe.exerciseId)
-                    val sets = setsState.map { (repsState, weightState) ->
-                        SetResult(
-                            reps = repsState.value.toIntOrNull() ?: 0,
-                            weightKg = weightState.value.replace(',', '.').toDoubleOrNull(),
-                        )
+                    val sets = setsState.mapNotNull { (repsState, weightState) ->
+                        val reps = repsState.value.trim().toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                        SetResult(reps, weightKg = weightState.value.trim().replace(',', '.').toDoubleOrNull())
                     }
-                    ExerciseResult(pe.exerciseId, sets)
+                    if (sets.isEmpty()) null else ExerciseResult(pe.exerciseId, sets)
                 }
                 onSave(results)
             },
@@ -1463,7 +1497,7 @@ private fun SettingsScreen(
 
         HorizontalDivider()
 
-        DataSection(exportData, importData)
+        DataSection(vm.logs.size, exportData, importData)
 
         HorizontalDivider()
 
@@ -1483,7 +1517,20 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun DataSection(exportData: () -> Unit, importData: () -> Unit) {
+private fun DataSection(logCount: Int, exportData: () -> Unit, importData: () -> Unit) {
+    var confirmImport by remember { mutableStateOf(false) }
+    if (confirmImport) {
+        ConfirmDialog(
+            title = tr("Import from a file?", "Importere fra fil?"),
+            text = tr(
+                "The program, settings and all logs on this phone ($logCount) are replaced by what's in the file.",
+                "Programmet, oppsettet og alle loggene på telefonen ($logCount) erstattes av det som ligger i fila.",
+            ),
+            confirmLabel = tr("Choose file", "Velg fil"),
+            onConfirm = importData,
+            onDismiss = { confirmImport = false },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Data", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
@@ -1495,7 +1542,7 @@ private fun DataSection(exportData: () -> Unit, importData: () -> Unit) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = exportData, modifier = Modifier.weight(1f)) { Text(tr("Export", "Eksporter")) }
-            OutlinedButton(onClick = importData, modifier = Modifier.weight(1f)) { Text(tr("Import", "Importer")) }
+            OutlinedButton(onClick = { if (logCount == 0) importData() else confirmImport = true }, modifier = Modifier.weight(1f)) { Text(tr("Import", "Importer")) }
         }
         Text(
             tr("Your AI key is not included in the export.", "AI-nøkkelen din tas ikke med i eksporten."),

@@ -31,8 +31,9 @@ data class ActiveSession(
     val pausedTotalMs: Long = 0,
 ) {
     val paused: Boolean get() = pausedAtMs != null
+    /** Tid brukt fram til [now], uten pausene. */
     fun elapsedMs(now: Long = System.currentTimeMillis()): Long =
-        ((pausedAtMs ?: now) - startedAtMs - pausedTotalMs).coerceAtLeast(0)
+        (minOf(pausedAtMs ?: now, now) - startedAtMs - pausedTotalMs).coerceAtLeast(0)
     fun elapsedSec(now: Long = System.currentTimeMillis()): Int = (elapsedMs(now) / 1000).toInt()
 }
 

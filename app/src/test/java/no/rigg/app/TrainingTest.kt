@@ -1,6 +1,7 @@
 package no.rigg.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,6 +90,59 @@ class TrainingTest {
         assertEquals(SetTarget(9, 12.0), setTarget(goblet, pe, 2, logs, emptyList()))
         // Aldri logget: bunnen av intervallet.
         assertEquals(SetTarget(8, null), setTarget(goblet, pe, 0, emptyList(), emptyList()))
+    }
+
+    @Test
+    fun targetIsNeverBelowLastTime() {
+        val pushup = ex("pushup")
+        val pe = PlannedExercise("pushup", 2, "10-20", 60)
+        val logs = listOf(log("pushup", SetResult(24), SetResult(20)))
+        assertEquals(SetTarget(24, null), setTarget(pushup, pe, 0, logs, emptyList()))
+        assertEquals(SetTarget(20, null), setTarget(pushup, pe, 1, logs, emptyList()))
+    }
+
+    @Test
+    fun startedWorkoutsContinueWhenTheDayStillExists() {
+        val plan = Plan(name = "P", days = listOf(WorkoutDay("A", emptyList())))
+        assertTrue(canContinue(GuidedWorkout("A"), plan))
+        assertFalse(canContinue(GuidedWorkout("Borte"), plan))
+        assertFalse(canContinue(GuidedWorkout("A"), null))
+        // HIIT står aldri i programmet, men er lagret i selve økta.
+        val hiit = Hiit.day(HiitFormat.SHORT, listOf(ex("burpee")))
+        assertTrue(canContinue(GuidedWorkout(Hiit.TITLE, day = hiit), plan))
+        assertTrue(canContinue(GuidedWorkout(Hiit.TITLE, day = hiit), null))
+    }
+
+    @Test
+    fun setsAreLoggedOnTheExerciseTheyWereDoneWith() {
+        // Byttet fra knebøy til utfall etter første sett, og gikk tilbake og endret sett 1 i øvelse nr. 2.
+        val done = listOf(
+            DoneSet("goblet_squat", 0, 0, 10, 12.0),
+            DoneSet("db_curl", 1, 1, 9, 8.0),
+            DoneSet("db_lunge", 0, 1, 8, 10.0),
+            DoneSet("db_curl", 1, 0, 12, 8.0),
+        )
+        assertEquals(
+            listOf(
+                ExerciseResult("goblet_squat", listOf(SetResult(10, 12.0))),
+                ExerciseResult("db_lunge", listOf(SetResult(8, 10.0))),
+                ExerciseResult("db_curl", listOf(SetResult(12, 8.0), SetResult(9, 8.0))),
+            ),
+            guidedResults(done),
+        )
+    }
+
+    @Test
+    fun forgottenWorkoutsEndAtTheLastSet() {
+        val min = 60_000L
+        val last = 100 * min
+        assertEquals(110 * min, sessionEndMs(110 * min, last)) // litt uttøying før man lagrer
+        assertEquals(last, sessionEndMs(400 * min, last)) // glemt i fem timer
+        assertEquals(400 * min, sessionEndMs(400 * min, 0)) // ingen sett gjort
+        // Klokka til og med siste sett, også når den ble satt på pause etterpå.
+        val session = ActiveSession("A", startedAtMs = 60 * min, pausedAtMs = 130 * min)
+        assertEquals(40 * min, session.elapsedMs(last))
+        assertEquals(70 * min, session.elapsedMs(400 * min))
     }
 
     @Test

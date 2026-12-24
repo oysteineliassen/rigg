@@ -1,5 +1,6 @@
 package no.rigg.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,8 @@ fun WorkoutSessionScreen(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout
     val warmup = remember(day, vm.profile.equipment, vm.logs.size) { vm.warmupItems(day) }
     var confirmExit by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    // Tilbake-knappen skjuler øktmodus (økta fortsetter), i stedet for å lukke appen midt i et sett.
+    BackHandler { vm.hideGuided() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         // Topplinje: avslutt, dagen og klokka, skjul.
@@ -367,14 +371,17 @@ private fun SetView(vm: AppViewModel, day: WorkoutDay, steps: List<WorkStep>, st
     }
     val colors = MaterialTheme.colorScheme
     val weights = remember(ex, vm.profile) { weightOptions(ex, vm.profile) }
-    val previous = state.done.find { it.slot == slot && it.setIndex == step.setIndex }
+    // Er øvelsen byttet ut i programmet underveis, gjelder ikke vekten fra den gamle.
+    val doneHere = state.done.filter { it.slot == slot && it.exerciseId == ex.id }
+    val previous = doneHere.find { it.setIndex == step.setIndex }
     val target = remember(step) { setTarget(ex, pe, step.setIndex, vm.logs, weights) }
     val lastTime = remember(ex) { lastSetSummary(vm.logs, ex) }
     val lastWeight = remember(ex) { ProgressionAdvisor.lastResult(vm.logs, ex.id)?.sets?.mapNotNull { it.weightKg }?.maxOrNull() }
     // Samme sett gjort tidligere i økta (tilbake-knappen) vinner; ellers forrige sett i dag; ellers forslaget.
-    val earlierToday = state.done.filter { it.slot == slot && it.setIndex < step.setIndex }.maxByOrNull { it.setIndex }
-    var reps by remember { mutableIntStateOf(previous?.reps ?: target.reps) }
-    var weight by remember { mutableStateOf(previous?.weightKg ?: earlierToday?.weightKg ?: target.weightKg) }
+    val earlierToday = doneHere.filter { it.setIndex < step.setIndex }.maxByOrNull { it.setIndex }
+    // rememberSaveable: tallene man har stilt inn overlever at telefonen snus.
+    var reps by rememberSaveable { mutableIntStateOf(previous?.reps ?: target.reps) }
+    var weight by rememberSaveable { mutableStateOf(previous?.weightKg ?: earlierToday?.weightKg ?: target.weightKg) }
 
     fun complete(value: Int) = vm.completeSet(day, state.step, value, if (ex.isWeighted()) weight else null)
 
@@ -758,7 +765,8 @@ private fun NextStepCard(vm: AppViewModel, next: WorkStep, state: GuidedWorkout,
     val colors = MaterialTheme.colorScheme
     val weights = remember(nextEx, vm.profile) { weightOptions(nextEx, vm.profile) }
     val target = remember(next) { setTarget(nextEx, next.pe, next.setIndex, vm.logs, weights) }
-    val sameEarlier = state.done.filter { it.slot == next.exerciseNo - 1 && it.setIndex < next.setIndex }.maxByOrNull { it.setIndex }
+    val sameEarlier = state.done.filter { it.slot == next.exerciseNo - 1 && it.exerciseId == nextEx.id && it.setIndex < next.setIndex }
+        .maxByOrNull { it.setIndex }
     val w = sameEarlier?.weightKg ?: target.weightKg
     val unit = if (nextEx.timed) tr(" s", " sek") else ""
     var showNext by remember { mutableStateOf(false) }
