@@ -43,13 +43,22 @@ import kotlin.math.roundToInt
  * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder.
  */
 object Figures3d {
-    private val IDS = setOf("goblet_squat", "db_shoulder_press", "db_curl", "rdl_db", "db_lunge", "db_lateral_raise")
+    /** Mappene med bilder. */
+    internal val FIGURES = setOf(
+        "goblet_squat", "db_shoulder_press", "db_curl", "rdl_db", "db_lunge", "db_lateral_raise",
+        "bb_bench", "db_bench", "bb_row", "db_row", "bb_deadlift", "bb_squat", "kb_swing",
+    )
+
+    /** Øvelser med samme bevegelse og samme muskler som en annen, og som derfor bruker bildene dens. */
+    internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing")
     const val FRAMES = 49
 
     /** Bakgrunnen bildene er rendret på (samme som figurflisene i mørkt tema). */
     val background = Color(0xFF262523)
 
-    fun has(exerciseId: String) = exerciseId in IDS
+    fun has(exerciseId: String) = folder(exerciseId) in FIGURES
+
+    fun folder(exerciseId: String) = SAME_AS[exerciseId] ?: exerciseId
 }
 
 /** Én repetisjon i millisekunder (litt roligere enn strekfigurene, siden figuren er mer detaljert). */
@@ -86,18 +95,19 @@ private fun loadFrame(context: Context, id: String, frame: Int, sample: Int): Im
 @Composable
 fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean = false) {
     val context = LocalContext.current.applicationContext
+    val folder = Figures3d.folder(exerciseId)
     BoxWithConstraints(modifier.background(Figures3d.background)) {
         val px = if (constraints.maxWidth == Constraints.Infinity) SOURCE_PX else constraints.maxWidth
         var sample = 1
         while (SOURCE_PX / (sample * 2) >= px) sample *= 2
         // Animasjonen starter i startstillingen; stillbildet (i lister) viser ytterstillingen.
         val first = if (animate) 0 else Figures3d.FRAMES - 1
-        val frames by produceState<List<ImageBitmap>>(emptyList(), exerciseId, animate, sample) {
+        val frames by produceState<List<ImageBitmap>>(emptyList(), folder, animate, sample) {
             // Ett bilde først, så figuren vises med en gang; animasjonen starter når alle rammene er lest inn.
-            value = withContext(Dispatchers.IO) { listOfNotNull(loadFrame(context, exerciseId, first, sample)) }
+            value = withContext(Dispatchers.IO) { listOfNotNull(loadFrame(context, folder, first, sample)) }
             if (animate) {
                 value = withContext(Dispatchers.IO) {
-                    (0 until Figures3d.FRAMES).mapNotNull { loadFrame(context, exerciseId, it, sample) }
+                    (0 until Figures3d.FRAMES).mapNotNull { loadFrame(context, folder, it, sample) }
                 }
             }
         }

@@ -16,10 +16,21 @@ class Figure3dTest {
     @Test
     fun everyFigureHasAllItsFrames() {
         val dirs = File("src/main/assets/figur3d").listFiles().orEmpty()
-        assertTrue(dirs.isNotEmpty())
+        assertEquals(Figures3d.FIGURES.sorted(), dirs.map { it.name }.sorted())
         dirs.forEach { dir ->
-            assertTrue(dir.name, Figures3d.has(dir.name))
             assertEquals(dir.name, (0 until Figures3d.FRAMES).map { "%02d.webp".format(it) }, dir.list().orEmpty().sorted())
+        }
+    }
+
+    /** Musklene er malt på figuren, så øvelser som deler bilder må ha samme vekting. */
+    @Test
+    fun sharedFiguresShowTheSameMuscles() {
+        Figures3d.SAME_AS.forEach { (id, other) ->
+            assertTrue(id, Figures3d.has(id))
+            assertEquals(
+                MuscleWeights.forExercise(ExerciseLibrary.get(other)!!),
+                MuscleWeights.forExercise(ExerciseLibrary.get(id)!!),
+            )
         }
     }
 }
