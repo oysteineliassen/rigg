@@ -103,6 +103,27 @@ jobs:
           disable-animations: true
           script: python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
 
+      # Små kopier i loggen, så de kan ses uten å laste ned noe.
+      - uses: actions/setup-python@v5
+        if: always()
+        with:
+          python-version: "3.12"
+
+      - name: Skjermbilder i loggen
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob("skjerm/*.png")):
+              im = Image.open(f).convert("RGB")
+              im.thumbnail((540, 1200))
+              b = io.BytesIO()
+              im.save(b, "JPEG", quality=70)
+              print("SKJERMBILDE", f, base64.b64encode(b.getvalue()).decode())
+          PY
+
       - name: Skjermbilder
         if: always()
         uses: actions/upload-artifact@v4

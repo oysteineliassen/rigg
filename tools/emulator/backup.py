@@ -38,12 +38,12 @@ def nodes():
 
 
 def find(text):
-    hits = [n for n in nodes() if re.search(text, n.get("text", "") + "|" + n.get("content-desc", ""))]
+    hits = [n for n in nodes() if re.search(text, n.get("text", "") + "|" + n.get("content-desc", ""), re.IGNORECASE)]
     return hits[-1] if hits else None
 
 
 def tap(text, scroll=0):
-    """Trykker på det som inneholder [text], og ruller ned opptil [scroll] ganger for å finne det."""
+    """Trykker på det som inneholder [text] (uansett store og små bokstaver), og ruller ned opptil [scroll] ganger for å finne det."""
     for i in range(scroll + 1):
         n = find(text)
         if n is not None:
@@ -94,7 +94,7 @@ start()
 # Backup-fila brukeren velger selv.
 require(tap(r"^Mer\|") and tap("Velg backup-fil", scroll=6), "åpner filvelgeren")
 shot("1-filvelger")
-require(tap(r"(?i)^(save|lagre)\|"), "velger hvor fila skal ligge")
+require(tap(r"^(save|lagre)\|"), "velger hvor fila skal ligge")
 time.sleep(3)
 shot("2-valgt-fil")
 require(find("Sist oppdatert") is not None, "fila er oppdatert med en gang")
