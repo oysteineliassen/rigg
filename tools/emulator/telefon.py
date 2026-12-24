@@ -52,6 +52,10 @@ def tap(text, scroll=0):
     return False
 
 
+# Emulatoren er treg, og systemet kan legge «... isn't responding» for andre apper oppå vår. Da finner ikke prøven knappene.
+sh("settings put global hide_error_dialogs 1")
+
+
 def start():
     sh(f"cmd locale set-app-locales {PKG} --locales nb-NO", check=False)
     sh(f"am start -W -n {PKG}/.MainActivity")
