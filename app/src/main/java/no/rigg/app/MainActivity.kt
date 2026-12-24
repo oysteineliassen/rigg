@@ -67,6 +67,15 @@ class MainActivity : ComponentActivity() {
         uri?.let { vm.importFrom(it) }
     }
 
+    private val backupFileLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.chooseBackupFile(it) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.backUp()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Bare første gang: etter en rotasjon er koden fra Strava allerede brukt.
@@ -87,6 +96,7 @@ class MainActivity : ComponentActivity() {
                     exportData = { exportLauncher.launch("rigg-backup-${LocalDate.now()}.json") },
                     // Noen filapper kjenner ikke igjen .json og oppgir en annen filtype, så fila ville vært grået ut.
                     importData = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/*")) },
+                    pickBackupFile = { backupFileLauncher.launch("rigg-backup.json") },
                 )
             }
         }
@@ -150,6 +160,7 @@ private fun App(
     requestNotificationPermission: () -> Unit,
     exportData: () -> Unit,
     importData: () -> Unit,
+    pickBackupFile: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(if (vm.plan != null) Tab.PLAN else Tab.SETUP) }
     val snackbar = remember { SnackbarHostState() }
@@ -157,6 +168,9 @@ private fun App(
     LaunchedEffect(vm.error) {
         vm.error?.let { snackbar.showSnackbar(it, duration = SnackbarDuration.Long); vm.dismissError() }
     }
+
+    // Hentet fra backup på en ny installasjon: påminnelsene trenger tillatelsen på nytt.
+    LaunchedEffect(vm.restored) { if (vm.restored != null && vm.reminders.enabled) requestNotificationPermission() }
 
     // Øktmodus tar hele skjermen (uten fanene) mens den er åpen.
     val guided = vm.guided
@@ -224,7 +238,7 @@ private fun App(
                 Tab.PLAN -> PlanScreen(vm, goToSetup = { tab = Tab.SETUP }, requestNotificationPermission = requestNotificationPermission)
                 Tab.EXERCISES -> ExerciseLibraryScreen(vm)
                 Tab.PROGRESS -> ProgressScreen(vm)
-                Tab.SETTINGS -> SettingsScreen(vm, requestNotificationPermission, exportData, importData)
+                Tab.SETTINGS -> SettingsScreen(vm, requestNotificationPermission, exportData, importData, pickBackupFile)
             }
             vm.shareLog?.let { log -> WorkoutShareDialog(log, vm, onDismiss = { vm.shareLog = null }) }
             vm.restTimer?.let { timer ->
@@ -1486,6 +1500,7 @@ private fun SettingsScreen(
     requestNotificationPermission: () -> Unit,
     exportData: () -> Unit,
     importData: () -> Unit,
+    pickBackupFile: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -1497,7 +1512,7 @@ private fun SettingsScreen(
 
         HorizontalDivider()
 
-        DataSection(vm.logs.size, exportData, importData)
+        DataSection(vm, exportData, importData, pickBackupFile)
 
         HorizontalDivider()
 
@@ -1517,7 +1532,8 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun DataSection(logCount: Int, exportData: () -> Unit, importData: () -> Unit) {
+private fun DataSection(vm: AppViewModel, exportData: () -> Unit, importData: () -> Unit, pickBackupFile: () -> Unit) {
+    val logCount = vm.logs.size
     var confirmImport by remember { mutableStateOf(false) }
     if (confirmImport) {
         ConfirmDialog(
@@ -1532,20 +1548,62 @@ private fun DataSection(logCount: Int, exportData: () -> Unit, importData: () ->
         )
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Data", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Backup", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             tr(
-                "Everything is stored only on this phone. Export to a file before switching phones, or as a simple backup.",
-                "Alt lagres kun lokalt på telefonen. Eksporter til fil før du bytter telefon, eller som en enkel backup.",
+                "Android backs up your program, settings and logs to your Google account about once a day, while the phone is " +
+                    "charging on Wi-Fi. They come back when you reinstall Rigg. This requires that backup is turned on in the phone's settings.",
+                "Android lagrer programmet, oppsettet og loggene i Google-kontoen din omtrent én gang i døgnet, når telefonen " +
+                    "lader på Wi-Fi. De kommer tilbake når du installerer Rigg på nytt. Det krever at sikkerhetskopiering er slått på i telefonens innstillinger.",
             ),
             style = MaterialTheme.typography.bodyMedium,
         )
+
+        Text(tr("Backup file", "Backup-fil"), style = MaterialTheme.typography.titleMedium)
+        val file = vm.backupFile
+        if (file == null) {
+            Text(
+                tr(
+                    "To be on the safe side, choose a file as well, for example in Google Drive. Rigg updates it by itself after each workout.",
+                    "Velg gjerne en fil i tillegg, for eksempel i Google Disk. Rigg oppdaterer den av seg selv etter hver økt.",
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = pickBackupFile, modifier = Modifier.fillMaxWidth()) { Text(tr("Choose backup file", "Velg backup-fil")) }
+        } else {
+            val saved = file.savedAtMs.takeIf { it > 0 }?.let {
+                java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                    .format(java.time.format.DateTimeFormatter.ofPattern(tr("MMM d, HH:mm", "d. MMM 'kl.' HH:mm"), java.util.Locale.getDefault()))
+            }
+            if (file.name.isNotBlank()) Text(file.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    file.pending && saved == null -> tr("Not updated yet.", "Ikke oppdatert ennå.")
+                    file.pending -> tr(
+                        "Couldn't update the file last time. Last updated $saved. Choose it again if this continues.",
+                        "Fikk ikke oppdatert fila sist. Sist oppdatert $saved. Velg den på nytt hvis det fortsetter.",
+                    )
+                    else -> tr("Last updated $saved", "Sist oppdatert $saved")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (file.pending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = pickBackupFile, modifier = Modifier.weight(1f)) { Text(tr("Change file", "Bytt fil")) }
+                OutlinedButton(onClick = { vm.stopBackupFile() }, modifier = Modifier.weight(1f)) { Text(tr("Turn off", "Slå av")) }
+            }
+        }
+
+        Text(tr("Move to another phone", "Flytte til en annen telefon"), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = exportData, modifier = Modifier.weight(1f)) { Text(tr("Export", "Eksporter")) }
             OutlinedButton(onClick = { if (logCount == 0) importData() else confirmImport = true }, modifier = Modifier.weight(1f)) { Text(tr("Import", "Importer")) }
         }
         Text(
-            tr("Your AI key is not included in the export.", "AI-nøkkelen din tas ikke med i eksporten."),
+            tr(
+                "Your AI key and Strava login are never included. Enter them again on a new phone.",
+                "AI-nøkkelen og Strava-innloggingen er aldri med. De må legges inn på nytt på en ny telefon.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

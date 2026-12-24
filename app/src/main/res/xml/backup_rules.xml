@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 og eldre. Bare backup-fila tas med (når noe er tatt med her, utelates alt annet): AI-nøkkelen og
+     Strava-innloggingen ligger i SharedPreferences og skal aldri forlate telefonen. Se AutoBackup.kt. -->
+<full-backup-content>
+    <include domain="file" path="backup/rigg-backup.json" />
+</full-backup-content>

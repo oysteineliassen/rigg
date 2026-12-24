@@ -206,7 +206,7 @@ data class GuidedWorkout(
     val lastSetAtMs: Long = 0,
 )
 
-/** Alt appen lagrer, samlet til én fil for backup/eksport. Ekskluderer AI-nøkkelen med vilje. */
+/** Alt som er med i backup og eksport. AI-nøkkelen og Strava-innloggingen er utelatt med vilje, så fila kan deles uten å lekke dem. */
 @Serializable
 data class ExportBundle(
     val profile: Profile,

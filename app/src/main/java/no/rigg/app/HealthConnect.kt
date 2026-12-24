@@ -159,14 +159,16 @@ class HealthPrivacyActivity : ComponentActivity() {
                                     "workout (start, end and the day's name) to Health Connect.\n\n" +
                                     "What Rigg reads, if you turn it on: heart rate for the time a workout lasted, and the start and " +
                                     "end of strength workouts from your watch (to find the time of older logs).\n\n" +
-                                    "The data stays on the phone. The exception is Strava: if you've connected it, heart rate is " +
-                                    "included in the workouts you upload there.",
+                                    "Average and maximum heart rate are saved with your workout log. The log is included in the backup " +
+                                    "to your own Google account and in backup files you make. If you've connected Strava, heart rate is " +
+                                    "included in the workouts you upload there. Rigg doesn't send the data anywhere else.",
                                 "Rigg skriver: når du logger en økt som er tatt tid på med øktklokka, lagrer Rigg en økt " +
                                     "(start, slutt og navnet på dagen) i Health Connect.\n\n" +
                                     "Rigg leser, hvis du slår det på: puls for tiden en økt varte, og start og slutt på styrkeøkter " +
                                     "fra klokka (for å finne klokkeslettet til eldre logger).\n\n" +
-                                    "Dataene blir på telefonen. Unntaket er Strava: har du koblet til det, blir pulsen med i øktene " +
-                                    "du laster opp dit.",
+                                    "Snittpuls og makspuls lagres sammen med øktloggen. Loggen er med i backupen til din egen " +
+                                    "Google-konto og i backup-filer du lager. Har du koblet til Strava, blir pulsen med i øktene du " +
+                                    "laster opp dit. Rigg sender ikke dataene noe annet sted.",
                             ),
                         )
                         Text(

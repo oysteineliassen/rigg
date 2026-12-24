@@ -1,7 +1,9 @@
 package no.rigg.app
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,14 +13,13 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.time.LocalDate
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
-    private val exportFormat = Json { encodeDefaults = true; ignoreUnknownKeys = true; coerceInputValues = true }
+
+    /** Satt når appen er ny på telefonen og loggene er hentet tilbake fra backupen. Må stå før feltene som leser fra [store]. */
+    val restored: ExportBundle? = AutoBackup.restoreIfNew(app, store)
 
     var profile by mutableStateOf(store.loadProfile()); private set
     var plan by mutableStateOf(store.loadPlan()); private set
@@ -70,6 +71,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (guided != null && WorkoutTimers.session == null) saveForgotten(savedSession)
         // Hvis Android lukket appen midt i en økt: få tjenesten og varselet tilbake.
         if (WorkoutTimers.isActive) WorkoutTimers.ensureService(app)
+        restored?.let {
+            ReminderScheduler.scheduleAll(app, reminders)
+            refreshWidget()
+            error = tr(
+                "Welcome back! Your program and ${it.logs.size} workouts were restored from the backup.",
+                "Velkommen tilbake! Programmet og ${it.logs.size} økter er hentet fra backupen.",
+            )
+        }
     }
 
     fun updateProfile(p: Profile) { profile = p; store.saveProfile(p) }
@@ -683,34 +692,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- BACKUP / EKSPORT
 
-    /** Ekskluderer AI-nøkkelen med vilje: en backup-fil skal kunne deles uten å lekke den. */
-    fun exportJson(): String = exportFormat.encodeToString(ExportBundle(profile, plan, logs, reminders))
+    /** Fila Rigg holder oppdatert av seg selv (null = ikke valgt). */
+    var backupFile by mutableStateOf(store.loadBackupFile()); private set
 
-    fun importJson(text: String): Boolean = runCatching {
-        val bundle = exportFormat.decodeFromString<ExportBundle>(text)
-        profile = bundle.profile
-        store.saveProfile(profile)
+    /** Oppdaterer de automatiske backupene hvis noe er endret. Kalles når appen legges bort. */
+    fun backUp() = AutoBackup.update(getApplication(), store) { f -> viewModelScope.launch { backupFile = f } }
+
+    /** Velger [uri] som fila Rigg holder oppdatert, og lagrer til den med en gang. */
+    fun chooseBackupFile(uri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // Uten varig tilgang ville backupen sluttet å virke neste gang telefonen startes.
+        runCatching { resolver.takePersistableUriPermission(uri, flags) }.onFailure {
+            error = tr(
+                "This app doesn't let Rigg update the file later. Choose another location.",
+                "Denne lagringsappen lar ikke Rigg oppdatere fila senere. Velg et annet sted.",
+            )
+            return
+        }
+        backupFile?.takeIf { it.uri != uri.toString() }?.let { releaseBackupFile(it) }
+        val name = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull().orEmpty()
+        backupFile = BackupFile(uri.toString(), name)
+        store.saveBackupFile(backupFile)
+        backUp()
+    }
+
+    /** Slutter å oppdatere fila. Den blir liggende der den er. */
+    fun stopBackupFile() {
+        backupFile?.let { releaseBackupFile(it) }
+        backupFile = null
+        store.saveBackupFile(null)
+    }
+
+    private fun releaseBackupFile(b: BackupFile) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { getApplication<Application>().contentResolver.releasePersistableUriPermission(Uri.parse(b.uri), flags) }
+    }
+
+    fun importJson(text: String): Boolean {
+        val bundle = decodeBackup(text) ?: return false
+        // Health Connect krever tillatelse på denne telefonen, så de valgene hentes ikke fra fila.
+        store.saveAll(bundle.copy(profile = bundle.profile.copy(healthConnect = profile.healthConnect, heartRate = profile.heartRate)))
+        profile = store.loadProfile()
         plan = bundle.plan
-        store.savePlan(plan)
         logs = bundle.logs
-        store.saveLogs(logs)
         reminders = bundle.reminders
-        store.saveReminders(reminders)
         ReminderScheduler.scheduleAll(getApplication(), reminders)
         planVersion++
         dropOrphanSession()
         refreshWidget()
-    }.isSuccess
+        return true
+    }
 
     fun exportTo(uri: Uri) {
-        runCatching {
-            val resolver = getApplication<Application>().contentResolver
-            // "wt" tømmer fila først. Med bare "w" kan resten av en eldre, lengre backup bli liggende igjen og
-            // ødelegge den nye. Noen lagringsapper kjenner ikke "wt"; da brukes standarden.
-            val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
-            out?.use { it.write(exportJson().toByteArray()) }
-                ?: throw IllegalStateException(tr("Couldn't get write access to the file", "Fikk ikke skrivetilgang til filen"))
-        }.onFailure { error = tr("Export failed: ${it.message}", "Kunne ikke eksportere: ${it.message}") }
+        runCatching { AutoBackup.writeText(getApplication(), uri, encodeBackup(ExportBundle(profile, plan, logs, reminders))) }
+            .onFailure { error = tr("Export failed: ${it.message}", "Kunne ikke eksportere: ${it.message}") }
     }
 
     fun importFrom(uri: Uri) {

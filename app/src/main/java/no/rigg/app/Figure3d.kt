@@ -3,6 +3,7 @@ package no.rigg.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -38,12 +39,12 @@ import kotlin.math.roundToInt
 
 /**
  * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for øvelsene som har fått dem. Resten bruker
- * strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: én hel repetisjon,
- * ramme 0 i startstillingen og den midterste i ytterstillingen.
+ * strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0)
+ * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder.
  */
 object Figures3d {
     private val IDS = setOf("goblet_squat", "db_shoulder_press", "db_curl", "rdl_db", "db_lunge", "db_lateral_raise")
-    const val FRAMES = 96
+    const val FRAMES = 49
 
     /** Bakgrunnen bildene er rendret på (samme som figurflisene i mørkt tema). */
     val background = Color(0xFF262523)
@@ -55,11 +56,11 @@ object Figures3d {
 private const val REP_MS_3D = 3000
 
 /** Bildene i full størrelse (px). */
-private const val SOURCE_PX = 420
+private const val SOURCE_PX = 560
 
-// Dekodede rammer, nøkkel "øvelse/ramme/nedskalering". En animasjon i full størrelse er ca. 34 MB.
+// Dekodede rammer, nøkkel "øvelse/ramme/nedskalering". En animasjon i full størrelse er ca. 61 MB.
 private val cache = object : LruCache<String, ImageBitmap>(80 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 2
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
 }
 
 private fun loadFrame(context: Context, id: String, frame: Int, sample: Int): ImageBitmap? {
@@ -67,7 +68,9 @@ private fun loadFrame(context: Context, id: String, frame: Int, sample: Int): Im
     cache.get(key)?.let { return it }
     val opts = BitmapFactory.Options().apply {
         inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.RGB_565 // bildene er uten gjennomsiktighet: halve minnet
+        // Full fargedybde: RGB_565 ga striper i det grå og en grønnaktig bakgrunn. HARDWARE ligger bare i
+        // grafikkminnet, i stedet for både der og i det vanlige. (Ustabilt på Android 8.)
+        inPreferredConfig = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Bitmap.Config.HARDWARE else Bitmap.Config.ARGB_8888
     }
     val bmp = runCatching {
         context.assets.open("figur3d/$id/%02d.webp".format(frame)).use { BitmapFactory.decodeStream(it, null, opts) }
@@ -88,7 +91,7 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
         var sample = 1
         while (SOURCE_PX / (sample * 2) >= px) sample *= 2
         // Animasjonen starter i startstillingen; stillbildet (i lister) viser ytterstillingen.
-        val first = if (animate) 0 else Figures3d.FRAMES / 2
+        val first = if (animate) 0 else Figures3d.FRAMES - 1
         val frames by produceState<List<ImageBitmap>>(emptyList(), exerciseId, animate, sample) {
             // Ett bilde først, så figuren vises med en gang; animasjonen starter når alle rammene er lest inn.
             value = withContext(Dispatchers.IO) { listOfNotNull(loadFrame(context, exerciseId, first, sample)) }
@@ -104,7 +107,7 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
         val pos: State<Float> = if (animate && frames.size > 1) {
             rememberInfiniteTransition(label = "figur3d").animateFloat(
                 initialValue = 0f,
-                targetValue = frames.size.toFloat(),
+                targetValue = 2f * (frames.size - 1), // fram og tilbake
                 animationSpec = infiniteRepeatable(tween(REP_MS_3D, easing = LinearEasing), RepeatMode.Restart),
                 label = "ramme",
             )
@@ -112,12 +115,20 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
             remember { mutableFloatStateOf(0f) }
         }
         // Skjermen oppdateres 60-120 ganger i sekundet, bildene 32. Tegn bare når det er et nytt bilde (sparer strøm).
-        val index by remember(frames, pos) { derivedStateOf { pos.value.toInt() % frames.size } }
+        val index by remember(frames, pos) { derivedStateOf { frameAt(pos.value.toInt(), frames.size) } }
         // Ingen overtoning mellom rammene: det ga dobbeltbilder når figuren beveger seg raskt. Mange rammer gir flyten.
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
             drawFrame(frames[index])
         }
     }
+}
+
+/** Rammen som vises på steg [step] når [count] rammer spilles fram og tilbake: 0, 1, .., siste, .., 1, 0, 1 .. */
+internal fun frameAt(step: Int, count: Int): Int {
+    if (count < 2) return 0
+    val last = count - 1
+    val s = step % (2 * last)
+    return if (s <= last) s else 2 * last - s
 }
 
 /** Tegner en (kvadratisk) ramme sentrert og beskåret til hele flaten. */
