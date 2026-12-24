@@ -179,6 +179,8 @@ data class SessionLog(
     val maxHr: Int? = null,
     /** HIIT-økt: settene er sekunder på tid (også for øvelser som ellers telles i reps), og teller ikke i progresjonen. */
     val hiit: Boolean = false,
+    /** Når loggen ble ført (0 = ukjent). En økt kan føres i ettertid, så dette er ikke alltid dagen den ble gjort. */
+    val loggedAtMs: Long = 0,
 )
 
 /** Ett gjennomført sett i øktmodus. */

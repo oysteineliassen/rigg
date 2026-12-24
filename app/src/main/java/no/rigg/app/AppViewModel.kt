@@ -47,6 +47,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Strava-oppsett, og status for opplastinger som er startet (nøkkel: [logKey]). */
     var strava by mutableStateOf(store.loadStrava()); private set
     var stravaUploads by mutableStateOf<Map<String, StravaUpload>>(emptyMap()); private set
+    private val stravaJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
     /** Økta som vises som delbart bilde (rett etter at den er logget, eller valgt fra historikken). */
     var shareLog by mutableStateOf<SessionLog?>(null)
@@ -112,13 +113,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveGuided(null)
         if (day == null || g.done.isEmpty() || session == null || session.dayTitle != g.dayTitle) return
         val end = g.lastSetAtMs.takeIf { it > session.startedAtMs } ?: (session.startedAtMs + estimateMinutes(day) * 60_000L)
-        logs = logs + SessionLog(
+        val log = SessionLog(
             dateOf(session.startedAtMs), g.dayTitle, guidedResults(g.done),
             durationMin = ((session.elapsedMs(end) + 30_000) / 60_000).toInt(),
             startedAtMs = session.startedAtMs,
             endedAtMs = end,
             hiit = day.hiit != null,
+            loggedAtMs = System.currentTimeMillis(),
         )
+        logs = insertLog(logs, log)
         store.saveLogs(logs)
         refreshWidget()
         error = tr(
@@ -177,23 +180,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearPlan() { plan = null; warnings = emptyList(); store.savePlan(null); dropOrphanSession(); refreshWidget() }
 
-    fun logSession(dayTitle: String, results: List<ExerciseResult> = emptyList(), hiit: Boolean = false) {
-        // Bruker øktklokka hvis den kjører for denne dagen, ellers 0 (ukjent varighet).
-        val running = sessionTimer?.takeIf { it.dayTitle == dayTitle }
+    /**
+     * Loggfører en økt. [date] er satt når den føres i ettertid, på en annen dag: da brukes [minutes] som varighet, og en
+     * økt som pågår nå, fortsetter urørt.
+     */
+    fun logSession(
+        dayTitle: String,
+        results: List<ExerciseResult> = emptyList(),
+        hiit: Boolean = false,
+        date: LocalDate? = null,
+        minutes: Int = 0,
+    ) {
+        // Bruker øktklokka hvis den kjører for denne dagen, ellers det som er fylt inn (0 = ukjent varighet).
+        val running = sessionTimer?.takeIf { date == null && it.dayTitle == dayTitle }
         val end = sessionEndMs(System.currentTimeMillis(), guided?.takeIf { it.dayTitle == dayTitle }?.lastSetAtMs ?: 0)
-        val durationMin = running?.let { (it.elapsedSec(end) + 30) / 60 } ?: 0
+        val durationMin = running?.let { (it.elapsedSec(end) + 30) / 60 } ?: minutes
         val log = SessionLog(
             // Dagen økta startet, også når den varer over midnatt.
-            running?.let { dateOf(it.startedAtMs) } ?: LocalDate.now().toString(), dayTitle, results, durationMin,
+            running?.let { dateOf(it.startedAtMs) } ?: (date ?: LocalDate.now()).toString(), dayTitle, results, durationMin,
             startedAtMs = running?.startedAtMs ?: 0,
             endedAtMs = if (running != null) end else 0,
             hiit = hiit,
+            loggedAtMs = System.currentTimeMillis(),
         )
-        val updated = logs + log
+        val updated = insertLog(logs, log)
         logs = updated
         if (results.any { it.sets.isNotEmpty() }) {
             shareLog = log
             when {
+                // Klokkeslettet er ukjent når økta føres i ettertid: det velges i delingsbildet før den lastes opp eller får puls.
+                date != null -> Unit
                 // Venter litt på pulsen fra klokka før opplastingen, så den kommer med.
                 strava.ready && strava.autoUpload -> uploadToStrava(log, waitForHeartRate = profile.heartRate)
                 profile.heartRate -> fetchHeartRate(log, waitForWatch = true)
@@ -201,7 +217,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         store.saveLogs(updated)
         if (running != null) stopSession()
-        if (guided?.dayTitle == dayTitle) saveGuided(null)
+        if (date == null && guided?.dayTitle == dayTitle) saveGuided(null)
         refreshWidget()
         if (running != null && durationMin > 0 && profile.healthConnect) writeToHealthConnect(dayTitle, running.startedAtMs, end, hiit)
     }
@@ -419,10 +435,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun undoLastLog() {
-        if (logs.isEmpty()) return
-        logs = logs.dropLast(1)
+        lastLogged(logs)?.let { deleteLog(it) }
+    }
+
+    /** Retter en loggført økt. Gir den rettede loggen (nøkkelen fra [logKey] er da en annen), eller null hvis den ikke kan endres nå. */
+    fun editLog(log: SessionLog, date: LocalDate, durationMin: Int, results: List<ExerciseResult>): SessionLog? {
+        val key = logKey(log)
+        val idx = logs.indexOfFirst { logKey(it) == key }
+        if (idx == -1) return null
+        if (stravaUploads[key] is StravaUpload.Working) {
+            error = tr("The workout is being uploaded to Strava. Try again in a moment.", "Økta lastes opp til Strava nå. Prøv igjen om litt.")
+            return null
+        }
+        val old = logs[idx]
+        val updated = old.edited(date, durationMin, results)
+        if (updated == old) return old
+        val rest = logs.toMutableList().also { it.removeAt(idx) }
+        logs = if (updated.date == old.date) rest.also { it.add(idx, updated) } else insertLog(rest, updated)
         store.saveLogs(logs)
+        if (shareLog?.let { logKey(it) } == key) shareLog = updated
         refreshWidget()
+        // Det som ventet på pulsen fra klokka, starter på nytt med den rettede loggen.
+        when {
+            stravaUploads[key] is StravaUpload.WaitingForHeartRate -> {
+                stravaJobs.remove(key)?.cancel()
+                stravaUploads = stravaUploads - key
+                uploadToStrava(updated, waitForHeartRate = true)
+            }
+            key in heartRateLoading -> fetchHeartRate(updated, waitForWatch = true)
+            old.avgHr != null && updated.avgHr == null && profile.heartRate -> fetchHeartRate(updated)
+        }
+        return updated
     }
 
     fun deleteLog(log: SessionLog) {
@@ -612,7 +655,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!strava.ready) return
         val key = logKey(log)
         if (stravaUploads[key] is StravaUpload.Working || stravaUploads[key] is StravaUpload.WaitingForHeartRate) return
-        viewModelScope.launch {
+        stravaJobs[key] = viewModelScope.launch {
             var samples = heartRateFor(log)
             if (waitForHeartRate && samples.isEmpty()) {
                 stravaUploads = stravaUploads + (key to StravaUpload.WaitingForHeartRate)

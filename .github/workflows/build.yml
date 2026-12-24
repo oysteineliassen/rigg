@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       emulator:
-        description: Prøv backup og gjenoppretting på en emulator (tar noen minutter ekstra)
+        description: Prøv backup, loggen og figurene på en emulator (tar noen minutter ekstra)
         type: boolean
         default: false
       rendre:
@@ -100,7 +100,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Backup og gjenoppretting
+      - name: Prøv appen (backup, loggen og figurene)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -108,7 +108,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: false
-          script: python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
+          script: |
+            python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
+            python3 tools/emulator/logg.py rigg-${{ github.run_number }}.apk
+            python3 tools/emulator/figurer.py rigg-${{ github.run_number }}.apk
 
       # Små kopier i loggen, så de kan ses uten å laste ned noe.
       - uses: actions/setup-python@v5
