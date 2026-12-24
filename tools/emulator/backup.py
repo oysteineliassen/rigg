@@ -134,7 +134,8 @@ require(not any(s in after for s in SECRETS), "nøklene fulgte ikke med")
 
 # 3D-figurene i appen, til kontroll med øynene (testen stopper ikke på dette).
 if tap(r"^Øvelser\|"):
-    for name in ("Benkpress med stang", "Goblet", "Rumensk markløft med manualer", "Kettlebell-sving"):
+    for name in ("Goblet", "Bulgarsk splittknebøy med manualer", "Hip thrust med manual", "Enarms skulderpress med kettlebell",
+                 "Markløft med kettlebell", "Frontknebøy med manualer", "Omvendt flyes med manualer"):
         if not tap(name, scroll=25):
             continue
         for i in range(3):
