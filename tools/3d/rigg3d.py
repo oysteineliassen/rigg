@@ -1,17 +1,23 @@
 """Rigg 3D: øvelsesfigurer laget med MakeHuman-modellen (CC0) i Blender (Cycles).
 
-Oppsett: ./hent_modell.sh (modellen), og Blender som Python-modul: python3.11 -m venv b3d && b3d/bin/pip install bpy
-Kjør:    b3d/bin/python rigg3d.py <øvelse> <ut-mappe> [bilder i animasjonen, 0 = tre stillbilder] [størrelse]
+Oppsett: ./hent_modell.sh (modellen), og Blender som Python-modul: python3.11 -m venv b3d && b3d/bin/pip install bpy numpy scipy
+Kjør:    b3d/bin/python rigg3d.py <øvelse> <ut-mappe> [bilder fra start til ytterstilling, 0 = tre stillbilder] [størrelse]
 Sjekk:   SJEKK=1 b3d/bin/python rigg3d.py <øvelse> x   (måler om armene går inn i overkroppen)
 
 Hver øvelse er en funksjon som setter figuren i stilling for s = 0..1 (start -> slutt) og sier hvor manualene
 holdes. Rammeverket tar seg av kropp, muskelfarger (samme vekting som muskelkartet i appen), grep og lys.
+Kroppen leses i hud.py, og musklene er tegnet i muskler.py.
+Nærbilde til kontroll: NAER="x,y,z,zoom[,vinkel]". Færre prøver (raskere, mer korn): PROVER=12.
 """
-import json, math, os, sys
+import math, os, sys
 import bpy
+import numpy as np
 from mathutils import Vector, Matrix, Quaternion
+from scipy.ndimage import distance_transform_edt, gaussian_filter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hud, muskler
 
-HERE = os.environ.get("MODELL") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "modell")
+HERE = hud.HERE
 EX = sys.argv[1] if len(sys.argv) > 1 else "goblet_squat"
 OUT = sys.argv[2] if len(sys.argv) > 2 else HERE
 NFRAMES = int(sys.argv[3]) if len(sys.argv) > 3 else 0
@@ -23,54 +29,25 @@ def ramp(x, a, b):
 
 
 # ======================================================================== KROPPEN
-verts, faces, group = [], [], None
-for line in open(os.path.join(HERE, "base.obj")):
-    if line.startswith("v "):
-        x, y, z = map(float, line.split()[1:4])
-        verts.append([x, y, z])
-    elif line.startswith("g "):
-        group = line.split()[1]
-    elif line.startswith("f ") and group == "body":
-        faces.append([int(p.split("/")[0]) - 1 for p in line.split()[1:]])
-
-
-def apply_target(fn, w):
-    for line in open(os.path.join(HERE, fn)):
-        if line.startswith("#") or not line.strip():
-            continue
-        p = line.split()
-        i = int(p[0])
-        verts[i][0] += float(p[1]) * w
-        verts[i][1] += float(p[2]) * w
-        verts[i][2] += float(p[3]) * w
-
-
-apply_target("caucasian-male-young.target", 1.0)
-apply_target("universal-male-young-maxmuscle-averageweight.target", 1.15)
-apply_target("universal-male-young-maxmuscle-minweight.target", 0.45)
-# Hver muskelgruppe for seg. Over 1,0 forvrenger formen (særlig leggene), så bein og legger holdes innenfor.
-LOCAL = {"upperarm-muscle": 1.3, "upperarm-shoulder-muscle": 1.3, "lowerarm-muscle": 1.0,
-         "upperleg-muscle": 1.0, "lowerleg-muscle": 0.55, "torso-muscle-pectoral": 0.5, "torso-muscle-dorsi": 1.2}
-for fn in sorted(os.listdir(os.path.join(HERE, "lokal"))):
-    key = fn.replace("-incr.target", "")
-    key = key[2:] if key[:2] in ("l-", "r-") else key
-    apply_target(os.path.join("lokal", fn), LOCAL[key])
-apply_target("male-young-averagemuscle-averageweight-maxheight.target", 0.25)
-
-# MakeHuman: Y opp, Z fram, desimeter -> Blender: Z opp, -Y fram, meter. Figurens venstre side er +X.
-V = [Vector((x * 0.1, -z * 0.1, y * 0.1)) for x, y, z in verts]
+P0, UV, GROUPS = hud.load()
+V = [Vector(p) for p in P0]
+SKIN = GROUPS["body"]
+EYES = GROUPS["helper-l-eye"] + GROUPS["helper-r-eye"]
+faces = [v for v, _ in SKIN + EYES]
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
 mesh = bpy.data.meshes.new("kropp")
 mesh.from_pydata([tuple(v) for v in V], [], faces)
+mesh.uv_layers.new(name="uv").data.foreach_set("uv", UV[[i for _, t in SKIN + EYES for i in t]].ravel())
+mesh.polygons.foreach_set("material_index", [0] * len(SKIN) + [1] * len(EYES))
+rest = mesh.attributes.new("hvile", "FLOAT_VECTOR", "POINT")
+rest.data.foreach_set("vector", P0.astype(np.float32).ravel())
 mesh.update()
 body = bpy.data.objects.new("kropp", mesh)
 bpy.context.scene.collection.objects.link(body)
 
-skel = json.load(open(os.path.join(HERE, "default.mhskel")))
-J = {name: sum((V[i] for i in idx), Vector()) / len(idx) for name, idx in skel["joints"].items()}
-weights = json.load(open(os.path.join(HERE, "default_weights.mhw")))["weights"]
-normals = [Vector(v.normal) for v in mesh.vertices]
+skel, J, weights = hud.skeleton(P0)
+J = {k: Vector(v) for k, v in J.items()}
 wmap = {}
 for bone, lst in weights.items():
     for vi, w in lst:
@@ -81,83 +58,23 @@ def bone_w(vi, *prefixes):
     return sum(w for b, w in wmap.get(vi, {}).items() if b.startswith(prefixes))
 
 
-def jh(name):
-    return J[name + "____head"]
-
-
 # ======================================================================== MUSKLER
-# Hver muskelgruppe som et område på huden i hvilestilling (0..1), ut fra hvilke ben huden følger, hvor den
-# sitter og hvilken vei den vender. Samme grupper som i appen (Muscle i Models.kt).
-FWD, BACK = Vector((0, -1, 0)), Vector((0, 1, 0))
-z_pelvis, z_waist = jh("spine05").z, jh("spine04").z
-z_shorts = z_pelvis + (z_waist - z_pelvis) * 0.75
-z_breast = jh("breast.L").z
-z_clav = jh("clavicle.L").z
-z_neck = jh("neck01").z
-sh_x = abs(jh("upperarm01.L").x)
+# Kartene fra muskler.py, lagret mellom kjøringene (de er like for alle øvelsene).
+RES = 2048
 
 
-def limb_t(v, a, b):
-    ax = b - a
-    L = ax.length
-    t = (v - a).dot(ax) / (L * L)
-    perp = (v - a) - ax * t
-    return t, perp
+def skin_maps():
+    src = max(os.path.getmtime(os.path.join(os.path.dirname(os.path.abspath(hud.__file__)), f)) for f in ("hud.py", "muskler.py"))
+    fn = os.path.join(HERE, "kart.npz")
+    if os.path.exists(fn) and os.path.getmtime(fn) > src:
+        return dict(np.load(fn))
+    r, c, pos, nor, w = hud.texels(P0, UV, GROUPS["body"], weights, RES)
+    k = muskler.lag(pos, nor, w, {n: np.array(v) for n, v in J.items()})
+    out = dict(r=r, c=c, H=k["H"], F=k["F"], shorts=k["shorts"], hair=k["hair"], grain=k["grain"], **{"M_" + g: a for g, a in k["M"].items()})
+    out = {n: a if n in "rc" else a.astype(np.float32) for n, a in out.items()}
+    np.savez(fn, **out)
+    return out
 
-
-MUSCLES = {k: [0.0] * len(V) for k in ("QUADS", "GLUTES_HAMS", "CALVES", "CHEST", "ABS", "BACK", "SHOULDERS",
-                                        "BICEPS", "TRICEPS")}
-shorts = [0.0] * len(V)
-for vi, v in enumerate(V):
-    n = normals[vi]
-    front, back = max(0.0, n.dot(FWD)), max(0.0, n.dot(BACK))
-    sx = 1 if v.x > 0 else -1
-    S = "L" if sx > 0 else "R"
-    armw = bone_w(vi, "upperarm", "lowerarm", "wrist", "finger", "metacarpal", "clavicle", "shoulder")
-    thigh = bone_w(vi, "upperleg")
-    shin = bone_w(vi, "lowerleg")
-    t_th, perp_th = limb_t(v, jh(f"upperleg01.{S}"), jh(f"lowerleg01.{S}"))
-    # Shortsen
-    if armw < 0.2 and v.z < z_shorts and (t_th < 0.34 or thigh < 0.5) and v.z > jh(f"lowerleg01.{S}").z + 0.05:
-        shorts[vi] = 1.0
-    if shorts[vi]:
-        continue
-    # Quads: dråpeform på forsiden av låret
-    lat = perp_th.x * sx
-    half = 0.066 * math.sin(math.pi * min(max(t_th, 0), 1) ** 0.75) + 0.014
-    MUSCLES["QUADS"][vi] = min(1, thigh * 1.3) * ramp(front, 0.05, 0.4) * (1 - ramp(abs(lat - 0.006) / half, 0.75, 1.05)) \
-        * ramp(t_th, 0.04, 0.16) * (1 - ramp(t_th, 0.86, 0.97))
-    # Bakside lår (rumpa er under shortsen)
-    MUSCLES["GLUTES_HAMS"][vi] = min(1, thigh * 1.3) * ramp(back, 0.25, 0.65) * ramp(t_th, 0.12, 0.3) * (1 - ramp(t_th, 0.85, 0.95))
-    # Legg: baksiden, øvre del
-    t_sh, _ = limb_t(v, jh(f"lowerleg01.{S}"), jh(f"foot.{S}"))
-    MUSCLES["CALVES"][vi] = min(1, shin * 1.3) * ramp(back, 0.2, 0.55) * ramp(t_sh, 0.06, 0.16) * (1 - ramp(t_sh, 0.5, 0.65))
-    # Overkroppen (ikke armer)
-    if armw < 0.35:
-        inner = 1 - ramp(abs(v.x), sh_x - 0.06, sh_x - 0.02)
-        MUSCLES["CHEST"][vi] = ramp(front, 0.3, 0.6) * ramp(v.z, z_breast - 0.11, z_breast - 0.07) * \
-            (1 - ramp(v.z, z_clav - 0.04, z_clav - 0.01)) * inner
-        MUSCLES["ABS"][vi] = ramp(front, 0.3, 0.6) * ramp(v.z, z_shorts + 0.01, z_shorts + 0.03) * \
-            (1 - ramp(v.z, z_breast - 0.12, z_breast - 0.09)) * (1 - ramp(abs(v.x), 0.075, 0.095))
-        MUSCLES["BACK"][vi] = ramp(back, 0.25, 0.55) * ramp(v.z, z_waist - 0.02, z_waist + 0.03) * \
-            (1 - ramp(v.z, z_neck - 0.04, z_neck)) * inner
-    # Armer
-    up = bone_w(vi, f"upperarm", f"shoulder01")
-    t_ua, _ = limb_t(v, jh(f"upperarm01.{S}"), jh(f"lowerarm01.{S}"))
-    near_sh = (v - jh(f"upperarm01.{S}")).length
-    # Deltamuskelen: kula ytterst på skulderen (utside og overside), ikke rundt hele armen
-    # (fremre, midtre og bakre del, så ikke en stripe foran mangler når armen løftes over hodet)
-    cap = max(n.dot(Vector((sx, 0.0, 0.55)).normalized()), n.dot(Vector((0.6 * sx, -1.0, 0.35)).normalized()),
-              n.dot(Vector((0.6 * sx, 1.0, 0.35)).normalized()))
-    MUSCLES["SHOULDERS"][vi] = min(1, up * 1.4) * (1 - ramp(near_sh, 0.075, 0.11)) * ramp(cap, 0.1, 0.45) * \
-        (1 - ramp(v.z, z_clav + 0.03, z_clav + 0.06))
-    # Biceps/triceps: muskelbuk på for-/baksiden av overarmen, smal mot albuen
-    ua_c = jh(f"upperarm01.{S}").lerp(jh(f"lowerarm01.{S}"), t_ua)
-    ua_n = (v - ua_c)
-    ua_n = ua_n.normalized() if ua_n.length > 1e-6 else Vector()
-    bell = math.sin(math.pi * min(max((t_ua - 0.28) / 0.66, 0), 1)) ** 0.7
-    MUSCLES["BICEPS"][vi] = min(1, up * 1.3) * ramp(ua_n.dot(FWD), 0.35 + 0.35 * (1 - bell), 0.75 + 0.2 * (1 - bell)) * bell
-    MUSCLES["TRICEPS"][vi] = min(1, up * 1.3) * ramp(ua_n.dot(BACK), 0.3 + 0.35 * (1 - bell), 0.7 + 0.2 * (1 - bell)) * bell
 
 # Samme vekting som MuscleWeights.kt (for øvelsene med 3D-figur). >= 0,75 mye (rød), >= 0,4 middels (oransje).
 WEIGHTS = {
@@ -168,17 +85,57 @@ WEIGHTS = {
     "db_lunge": dict(QUADS=1, GLUTES_HAMS=.7),
     "db_lateral_raise": dict(SHOULDERS=1, BACK=.2),
 }
-mye, middels = [0.0] * len(V), [0.0] * len(V)
-for m, w in WEIGHTS[EX].items():
-    target = mye if w >= 0.75 else middels if w >= 0.4 else None
-    if target is not None:
-        for i, val in enumerate(MUSCLES[m]):
-            target[i] = max(target[i], val)
-for name, data in (("mye", mye), ("middels", middels), ("shorts", shorts)):
-    a = mesh.attributes.new(name, "FLOAT", "POINT")
-    a.data.foreach_set("value", data)
-rest_attr = mesh.attributes.new("rest", "FLOAT_VECTOR", "POINT")
-rest_attr.data.foreach_set("vector", [c for v in V for c in v])
+
+
+def uv_image(maps, a):
+    """Verdier per hudpunkt -> UV-bilde. Fylles utover fra kantene, så skjøtene i UV-kartet ikke synes."""
+    im = np.zeros((RES, RES) + a.shape[1:], np.float32)
+    im[maps["r"], maps["c"]] = a
+    return im[FILL[0], FILL[1]]
+
+
+def paint():
+    """(farge, høyde i meter, ruhet) som UV-bilder for øvelsen."""
+    global FILL
+    k = skin_maps()
+    used = np.ones((RES, RES), bool)
+    used[k["r"], k["c"]] = False
+    FILL = distance_transform_edt(used, return_distances=False, return_indices=True)
+    H, F = k["H"], k["F"]
+    lin = lambda t, x, y: (1 - t)[:, None] * np.array(x) + t[:, None] * np.array(y)
+    mye, middels = np.zeros(len(H)), np.zeros(len(H))
+    for m, w in WEIGHTS[EX].items():
+        for g in {"GLUTES_HAMS": ("GLUTES_HAMS", "SETE")}.get(m, (m,)):
+            if w >= 0.75:
+                mye = np.maximum(mye, k["M_" + g])
+            elif w >= 0.4:
+                middels = np.maximum(middels, k["M_" + g])
+    # Søkkene mellom musklene: der høyden er lavere enn rundt.
+    Hi = uv_image(k, H)
+    groove = np.clip((gaussian_filter(Hi, 7) - Hi)[k["r"], k["c"]] / 1.6, 0, 1)
+    f = np.clip(0.5 + 0.5 * F, 0, 1)
+    col = np.tile([0.235, 0.232, 0.245], (len(H), 1)) * (1 + 0.16 * F)[:, None]
+    fibre = np.where(H > 0.2, f, 0.5)
+    col = lin(middels, 1, 0) * col + middels[:, None] * lin(fibre, (0.62, 0.17, 0.035), (0.92, 0.36, 0.08))
+    col = lin(mye, 1, 0) * col + mye[:, None] * lin(fibre, (0.44, 0.022, 0.016), (0.80, 0.07, 0.04))
+    col *= (1 - 0.6 * groove)[:, None]
+    sd = k["shorts"]
+    on = np.clip(sd / 1.2 + 0.5, 0, 1)
+    cloth = np.tile([0.016, 0.016, 0.019], (len(H), 1))
+    seam = np.exp(-((sd - 13) / 1.2) ** 2) + np.exp(-((sd - 1.5) / 1.5) ** 2)
+    cloth *= (1 + 2.0 * seam)[:, None]
+    # Setet arbeider under shortsen: muskelen skinner gjennom stoffet.
+    glute = k["M_SETE"] * (WEIGHTS[EX].get("GLUTES_HAMS", 0) >= 0.4)
+    tint = (0.40, 0.025, 0.018) if WEIGHTS[EX].get("GLUTES_HAMS", 0) >= 0.75 else (0.50, 0.14, 0.03)
+    cloth = cloth * (1 - glute[:, None]) + glute[:, None] * np.array(tint) * 0.8
+    col = col * (1 - on[:, None]) + cloth * on[:, None]
+    hair = k["hair"]
+    col = col * (1 - hair[:, None]) + hair[:, None] * np.array([0.016, 0.0145, 0.014]) * (1 + 0.15 * k["grain"])[:, None]
+    h = H * (1 - on * 0.75) + F * 0.22 * (1 - on) + 1.6 * np.clip(sd / 1.5 + 0.5, 0, 1) - 0.7 * np.exp(-((sd - 13) / 1.0) ** 2) \
+        + hair * (1.0 + 0.15 * k["grain"])
+    rough = 0.5 + 0.35 * on - 0.04 * F + 0.25 * hair
+    return uv_image(k, col), uv_image(k, h) / 1000, uv_image(k, rough)
+
 
 # ======================================================================== SKJELETT
 arm_data = bpy.data.armatures.new("skjelett")
@@ -448,6 +405,13 @@ def inside(p, shapes):
     return False
 
 
+def near_palm(side, tip, f):
+    a, b = PB[f"wrist.{side}"].head, PB[f"finger{f}-1.{side}"].head
+    ab = b - a
+    t = max(0.0, min(1.0, (tip - a).dot(ab) / ab.length_squared))
+    return (tip - a - ab * t).length < 0.030
+
+
 def grasp(shapes):
     """Bøyer fingrene ett lite steg om gangen til de ligger an mot utstyret (ikke gjennom)."""
     for side, sx in (("L", 1), ("R", -1)):
@@ -462,7 +426,9 @@ def grasp(shapes):
                     pts = []
                     for k in chain[i:]:
                         pts += [k.tail.copy(), (k.head + k.tail) / 2]
-                    return any(inside(p, shapes) for p in pts)
+                    # Fingertuppen stopper også mot egen håndflate, ellers går den tvers gjennom hånda når det ikke er
+                    # noe håndtak i veien.
+                    return any(inside(p, shapes) for p in pts) or (f > 1 and near_palm(side, chain[-1].tail, f))
 
                 # Starter fingeren delvis inni håndtaket, bøyes den videre til den er ute igjen og ligger an.
                 was_inside = hits()
@@ -553,7 +519,7 @@ def ankle_rest(side):
 def ex_goblet_squat(s):
     e = s * s * (3 - 2 * s)
     move_root(Vector((0, 0.17 * e, -0.40 * e)))
-    lean(38 * e)
+    lean(38 * e, head=0.8)   # ser rett fram også nede
     for side, sx in SIDES:
         leg(side, ankle_rest(side), Vector((0.24 * sx * e, -1, 0)))
     # Goblet: manualen loddrett foran brystet, hendene rundt sidene på det øverste hodet, fingrene over toppen.
@@ -647,7 +613,13 @@ def ex_db_lunge(s):
     back_ankle = ar + Vector((0, 0.72 * step, 0.05 * step + lift))
     rest_dir = (REST["foot.R"][1] - REST["foot.R"][0]).normalized()
     steep = Vector((0, -0.42, -0.9)).normalized()
-    leg("R", back_ankle, Vector((0, -1, -0.3)), foot_dir=rest_dir.lerp(steep, step))
+    for _ in range(3):
+        leg("R", back_ankle, Vector((0, -1, -0.3)), foot_dir=rest_dir.lerp(steep, step))
+        # Fotballen skal hvile på gulvet, ikke gå ned i det: løft ankelen så mye tærne er for lave.
+        low = max(REST[f"toe{t}-1.R"][0].z - PB[f"toe{t}-1.R"].head.z for t in range(1, 6)) - 0.007
+        if low <= 0.0005:
+            break
+        back_ankle = back_ankle + Z * low
     toes_flat("R", step)
     used = []
     for (side, sx), db in zip(SIDES, DB):
@@ -681,64 +653,54 @@ EXERCISES = {
     # navn: (funksjon, kameravinkel fra forsiden, høyde over midten[, midtpunkt i høyden, avstand])
     "goblet_squat": (ex_goblet_squat, 48, 1.25),
     "db_shoulder_press": (ex_db_shoulder_press, 35, 0.9, 0.6, 4.4),
-    "db_curl": (ex_db_curl, 55, 0.9),
-    "rdl_db": (ex_rdl_db, 70, 1.0),
+    "db_curl": (ex_db_curl, 40, 0.9),
+    "rdl_db": (ex_rdl_db, 122, 1.0),
     "db_lunge": (ex_db_lunge, 72, 0.9),
     "db_lateral_raise": (ex_db_lateral_raise, 20, 0.9),
 }
 
 # ======================================================================== MATERIALE, LYS, KAMERA
-skin, sb = mat("hud", (0.34, 0.335, 0.35), 0.5)
+skin, sb = mat("hud", (0.36, 0.355, 0.37), 0.5)
 nt = skin.node_tree
-N = nt.nodes.new
 
 
-def attr(name):
-    n = N("ShaderNodeAttribute"); n.attribute_name = name; return n
+def image_node(name, a, color=False):
+    """UV-bilde fra en tabell, som teksturnode."""
+    im = bpy.data.images.new(name, RES, RES, float_buffer=True, is_data=True)
+    px = np.ones((RES, RES, 4), np.float32)
+    px[:, :, :3] = a if color else a[:, :, None]
+    im.pixels.foreach_set(px.ravel())
+    im.update()
+    n = nt.nodes.new("ShaderNodeTexImage")
+    n.image = im
+    return n.outputs["Color"]
 
 
-def sramp(inp, a, b):
-    r = N("ShaderNodeMapRange"); r.inputs["From Min"].default_value = a; r.inputs["From Max"].default_value = b
-    nt.links.new(inp, r.inputs["Value"]); return r.outputs["Result"]
-
-
-def mix(fac, A, B):
-    m = N("ShaderNodeMix"); m.data_type = "RGBA"
-    for k, v in (("A", A), ("B", B)):
-        if isinstance(v, tuple):
-            m.inputs[k].default_value = v
-        else:
-            nt.links.new(v, m.inputs[k])
-    if isinstance(fac, float):
-        m.inputs["Factor"].default_value = fac
-    else:
-        nt.links.new(fac, m.inputs["Factor"])
-    return m.outputs["Result"]
-
-
-rp = attr("rest")
-sep = N("ShaderNodeSeparateXYZ"); nt.links.new(rp.outputs["Vector"], sep.inputs["Vector"])
-comb = N("ShaderNodeCombineXYZ")
-nt.links.new(sep.outputs["X"], comb.inputs["X"]); nt.links.new(sep.outputs["Y"], comb.inputs["Y"])
-zs = N("ShaderNodeMath"); zs.operation = "MULTIPLY"; zs.inputs[1].default_value = 0.08
-nt.links.new(sep.outputs["Z"], zs.inputs[0]); nt.links.new(zs.outputs["Value"], comb.inputs["Z"])
-wave = N("ShaderNodeTexWave"); wave.wave_type = "BANDS"; wave.bands_direction = "X"
-wave.inputs["Scale"].default_value = 70; wave.inputs["Distortion"].default_value = 6; wave.inputs["Detail"].default_value = 3
-nt.links.new(comb.outputs["Vector"], wave.inputs["Vector"])
-fib = sramp(wave.outputs["Fac"], 0.1, 0.9)
-red = mix(fib, (0.42, 0.03, 0.02, 1), (0.72, 0.07, 0.04, 1))
-orange = mix(fib, (0.6, 0.16, 0.04, 1), (0.88, 0.32, 0.08, 1))
-skin_col = (0.34, 0.335, 0.35, 1)
-c1 = mix(sramp(attr("middels").outputs["Fac"], 0.3, 0.5), skin_col, orange)
-c2 = mix(sramp(attr("mye").outputs["Fac"], 0.3, 0.5), c1, red)
-geo = N("ShaderNodeNewGeometry")
-cav = sramp(geo.outputs["Pointiness"], 0.485, 0.515)
-c3 = mix(cav, (0.0, 0.0, 0.0, 1), c2)
-c3b = mix(0.7, c2, c3)
-c4 = mix(sramp(attr("shorts").outputs["Fac"], 0.45, 0.55), c3b, (0.012, 0.012, 0.014, 1))
-nt.links.new(c4, sb.inputs["Base Color"])
-sb.inputs["Subsurface Weight"].default_value = 0.06
+color, height, rough = paint()
+nt.links.new(image_node("farge", color, True), sb.inputs["Base Color"])
+nt.links.new(image_node("ruhet", rough), sb.inputs["Roughness"])
+bump = nt.nodes.new("ShaderNodeBump")
+bump.inputs["Strength"].default_value = 1.0
+bump.inputs["Distance"].default_value = float(os.environ.get("RELIEFF", 1.0))
+nt.links.new(image_node("relieff", height), bump.inputs["Height"])
+nt.links.new(bump.outputs["Normal"], sb.inputs["Normal"])
+sb.inputs["Subsurface Weight"].default_value = 0.0
+sb.inputs["Specular IOR Level"].default_value = 0.35
 body.data.materials.append(skin)
+
+# Øynene: hvitt med mørk iris, ut fra avstanden til punktet midt foran på øyet (likt på begge sider).
+eye, eb = mat("oye", (0.5, 0.5, 0.5), 0.15)
+en, el = eye.node_tree.nodes, eye.node_tree.links
+ea = en.new("ShaderNodeAttribute"); ea.attribute_name = "hvile"
+ab = en.new("ShaderNodeVectorMath"); ab.operation = "ABSOLUTE"
+di = en.new("ShaderNodeVectorMath"); di.operation = "DISTANCE"
+di.inputs[1].default_value = (0.0318, 0.157, 0.9915)
+cr = en.new("ShaderNodeValToRGB")
+cr.color_ramp.elements[0].position, cr.color_ramp.elements[0].color = 0.0064, (0.02, 0.022, 0.028, 1)
+cr.color_ramp.elements[1].position, cr.color_ramp.elements[1].color = 0.0076, (0.42, 0.42, 0.43, 1)
+el.new(ea.outputs["Vector"], ab.inputs[0]); el.new(ab.outputs["Vector"], di.inputs[0])
+el.new(di.outputs["Value"], cr.inputs["Fac"]); el.new(cr.outputs["Color"], eb.inputs["Base Color"])
+body.data.materials.append(eye)
 
 DB = [Dumbbell("manual_v"), Dumbbell("manual_h")]
 
@@ -754,10 +716,14 @@ floor.is_shadow_catcher = True
 
 sc = bpy.context.scene
 sc.render.engine = "CYCLES"
-sc.cycles.samples = 96
+sc.cycles.samples = int(os.environ.get("PROVER", 48))
 sc.cycles.use_denoising = True
 sc.render.resolution_x = sc.render.resolution_y = SIZE
 sc.render.film_transparent = True
+sc.render.use_persistent_data = True
+# Lite lys spretter rundt i denne scenen: færre sprett ser likt ut og går mye raskere.
+sc.cycles.max_bounces, sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces = 3, 2, 2
+sc.cycles.caustics_reflective = sc.cycles.caustics_refractive = False
 sc.world = bpy.data.worlds.new("verden")
 sc.world.use_nodes = True
 sc.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.012, 0.012, 0.014, 1)
@@ -781,7 +747,7 @@ a = math.radians(cam_ang)
 # Lyset følger kameraet, så figuren blir lyssatt likt uansett vinkel.
 light("hoved", Vector((3.4 * math.sin(a + 0.6), -3.4 * math.cos(a + 0.6), 3.2)), 420, 2.5)
 light("fyll", Vector((3.2 * math.sin(a - 1.1), -3.2 * math.cos(a - 1.1), 1.4)), 90, 3.0, (0.85, 0.9, 1.0))
-light("kant", Vector((3.0 * math.sin(a + 3.0), -3.0 * math.cos(a + 3.0), 2.4)), 520, 1.5, (0.8, 0.85, 1.0))
+light("kant", Vector((3.0 * math.sin(a + 3.0), -3.0 * math.cos(a + 3.0), 2.4)), 400, 1.8, (0.8, 0.85, 1.0))
 
 cam_d = bpy.data.cameras.new("kamera")
 cam = bpy.data.objects.new("kamera", cam_d)
@@ -791,8 +757,19 @@ cam_d.lens = 60
 dist = cam_dist
 center = Vector((0, 0.08, FEET_Z + (TOP_Z - FEET_Z) * cam_mid))
 cam.location = center + Vector((dist * math.sin(a), -dist * math.cos(a), cam_up))
+# Gulvet fanger bare skyggen. Det dekker figuren og et stykke mot kameraet; et stort gulv ga likt bilde, men mye tregere.
+floor.scale = (4.4 / 60, 4.4 / 60, 1)
+floor.location.x, floor.location.y = 0.9 * math.sin(a), -0.9 * math.cos(a)
+floor.rotation_euler.z = a
 tgt = bpy.data.objects.new("mål", None); tgt.location = center
 sc.collection.objects.link(tgt)
+if os.environ.get("NAER"):
+    # Nærbilde til kontroll: NAER="x,y,z,zoom[,vinkel]"
+    nx, ny, nz, zoom, *va = (float(c) for c in os.environ["NAER"].split(","))
+    tgt.location = Vector((nx, ny, nz))
+    if va:
+        cam.location = tgt.location + Vector((3 * math.sin(math.radians(va[0])), -3 * math.cos(math.radians(va[0])), 0.6))
+    cam_d.lens = 60 * zoom
 tc = cam.constraints.new("TRACK_TO"); tc.target = tgt; tc.track_axis = "TRACK_NEGATIVE_Z"
 
 
@@ -858,14 +835,13 @@ elif os.environ.get("SJEKK"):
     check_arms()
 elif not os.environ.get("BARE_OPPSETT"):
     if NFRAMES:
-        # ANIM_STEG="1:2" rendrer bare hver andre ramme fra nr. 1 (f.eks. mellomrammene når antallet dobles).
-        start, step = (int(x) for x in os.environ.get("ANIM_STEG", "0:1").split(":"))
-        only = os.environ.get("RAMMER")   # f.eks. "10,16,48": bare disse rammene
-        for k in ([int(x) for x in only.split(",")] if only else range(start, NFRAMES, step)):
+        # Fra start til ytterstilling. Appen spiller dem fram og tilbake, så returen trengs ikke som egne bilder.
+        only = os.environ.get("RAMMER")   # f.eks. "0,24,48": bare disse
+        for k in ([int(x) for x in only.split(",")] if only else range(NFRAMES)):
             # FORTSETT=1: hopp over rammer som allerede er rendret (f.eks. etter et avbrudd).
             if os.environ.get("FORTSETT") and os.path.exists(os.path.join(OUT, f"anim_{k:02d}.png")):
                 continue
-            s = (1 - math.cos(2 * math.pi * k / NFRAMES)) / 2
+            s = (1 - math.cos(math.pi * k / (NFRAMES - 1))) / 2
             shot(s, os.path.join(OUT, f"anim_{k:02d}.png"))
     else:
         for s, nm in ((0.0, "start"), (0.5, "midt"), (1.0, "slutt")):
