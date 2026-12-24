@@ -696,7 +696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var backupFile by mutableStateOf(store.loadBackupFile()); private set
 
     /** Oppdaterer de automatiske backupene hvis noe er endret. Kalles når appen legges bort. */
-    fun backUp() = AutoBackup.update(getApplication(), store) { f -> viewModelScope.launch { backupFile = f } }
+    fun backUp() = AutoBackup.update(getApplication(), store) { viewModelScope.launch { backupFile = store.loadBackupFile() } }
 
     /** Velger [uri] som fila Rigg holder oppdatert, og lagrer til den med en gang. */
     fun chooseBackupFile(uri: Uri) {

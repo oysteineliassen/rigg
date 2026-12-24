@@ -29,7 +29,7 @@ object AutoBackup {
     fun localFile(context: Context) = File(context.filesDir, "backup/rigg-backup.json")
 
     /** Oppdaterer backupene i bakgrunnen. [onDone] kalles (på en bakgrunnstråd) når den valgte fila er forsøkt oppdatert. */
-    fun update(context: Context, store: Store, onDone: (BackupFile) -> Unit = {}) {
+    fun update(context: Context, store: Store, onDone: () -> Unit = {}) {
         val app = context.applicationContext
         scope.launch {
             lock.withLock {
@@ -44,7 +44,7 @@ object AutoBackup {
                 if (runCatching { writeText(app, Uri.parse(target.uri), text) }.isSuccess) {
                     store.updateBackupFile { if (it.uri == target.uri) it.copy(pending = false, savedAtMs = System.currentTimeMillis()) else it }
                 }
-                store.loadBackupFile()?.let(onDone)
+                onDone()
             }
         }
     }
