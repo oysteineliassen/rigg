@@ -48,10 +48,11 @@ object Figures3d {
         "goblet_squat", "db_shoulder_press", "db_curl", "rdl_db", "db_lunge", "db_lateral_raise",
         "bb_bench", "db_bench", "bb_row", "db_row", "bb_deadlift", "bb_squat", "kb_swing",
         "bulgarian", "db_bulgarian", "hip_thrust_db", "kb_press", "kb_deadlift", "db_front_squat", "db_rear_fly",
+        "pushup", "air_squat", "reverse_lunge", "glute_bridge", "plank", "side_plank", "pullup", "dips_chair",
     )
 
     /** Øvelser med samme bevegelse og samme muskler som en annen, og som derfor bruker bildene dens. */
-    internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing")
+    internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing", "tempo_squat" to "air_squat")
     const val FRAMES = 49
 
     /** Bakgrunnen bildene er rendret på (samme som figurflisene i mørkt tema). */
