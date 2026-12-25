@@ -68,12 +68,12 @@ fun stepWeight(current: Double?, options: List<Double>, up: Boolean): Double? {
 
 // ---------------------------------------------------------------- OPPVARMING
 
-/** Én oppvarmingsøvelse. [figure] er strekfiguren som vises mens den pågår, [video] et engelsk videosøk. */
-data class WarmupItem(val text: Txt, val seconds: Int, val figure: IllustrationType, val video: String = text.en) {
+/** Én oppvarmingsøvelse. [figure] er 3D-figuren som vises mens den pågår (se [Figures3d]), [video] et engelsk videosøk. */
+data class WarmupItem(val text: Txt, val seconds: Int, val figure: String, val video: String = text.en) {
     val name: String get() = text.get()
 }
 
-private fun w(en: String, no: String, seconds: Int, figure: IllustrationType, video: String) =
+private fun w(en: String, no: String, seconds: Int, figure: String, video: String) =
     WarmupItem(Txt(en, no), seconds, figure, video)
 
 /** [count] øvelser fra [pool], startet på [variant] og videre rundt, så det varierer fra økt til økt. */
@@ -93,39 +93,39 @@ fun warmupFor(day: WorkoutDay, equipment: Set<Equipment>, variant: Int = 0): Lis
 
     // Puls opp.
     val pulse = listOfNotNull(
-        w("Jumping jacks or marching on the spot", "Jumping jacks eller marsj på stedet", 60, IllustrationType.JUMPING_JACK, "jumping jacks"),
-        w("High knees, easy pace", "Høye knær i rolig tempo", 45, IllustrationType.CARDIO_RUN, "high knees warm up"),
+        w("Jumping jacks or marching on the spot", "Jumping jacks eller marsj på stedet", 60, "jumping_jack", "jumping jacks"),
+        w("High knees, easy pace", "Høye knær i rolig tempo", 45, "high_knees", "high knees warm up"),
         if (JUMP_ROPE in equipment) {
-            w("Easy skipping with the jump rope", "Rolig hoppetau", 60, IllustrationType.JUMP_ROPE, "jump rope basic bounce")
+            w("Easy skipping with the jump rope", "Rolig hoppetau", 60, "jump_rope", "jump rope basic bounce")
         } else null,
-        w("Slow mountain climbers", "Rolige mountain climbers", 40, IllustrationType.MOUNTAIN_CLIMBER, "slow mountain climbers"),
+        w("Slow mountain climbers", "Rolige mountain climbers", 40, "mountain_climber", "slow mountain climbers"),
     )
     val items = pick(pulse, variant).toMutableList()
 
     if (patterns.any { it == SQUAT || it == LUNGE || it == HINGE }) {
         val legs = listOf(
-            w("Slow bodyweight squats", "Rolige knebøy uten vekt", 45, IllustrationType.SQUAT, "bodyweight squat form"),
+            w("Slow bodyweight squats", "Rolige knebøy uten vekt", 45, "air_squat", "bodyweight squat form"),
             w("Hip hinges: hands on hips, push the hips back", "Hoftebøy: hendene på hofta, skyv rumpa bakover", 30,
-                IllustrationType.HINGE_WARMUP, "hip hinge drill warm up"),
-            w("Glute bridges on the floor", "Rumpeløft på gulvet", 40, IllustrationType.GLUTE_BRIDGE, "glute bridge"),
-            w("Side lunges without weight", "Sideutfall uten vekt", 40, IllustrationType.LATERAL_LUNGE, "lateral lunge bodyweight"),
-            w("Reverse lunges without weight", "Utfall bakover uten vekt", 40, IllustrationType.LUNGE, "reverse lunge bodyweight"),
+                "hip_hinge", "hip hinge drill warm up"),
+            w("Glute bridges on the floor", "Rumpeløft på gulvet", 40, "glute_bridge", "glute bridge"),
+            w("Side lunges without weight", "Sideutfall uten vekt", 40, "lateral_lunge", "lateral lunge bodyweight"),
+            w("Reverse lunges without weight", "Utfall bakover uten vekt", 40, "reverse_lunge", "reverse lunge bodyweight"),
         )
         items += pick(legs, variant, 2)
     }
     if (LUNGE in patterns) {
         val lunge = listOf(
-            w("Leg swings, both sides", "Beinsving, begge sider", 40, IllustrationType.LEG_SWING, "leg swings warm up"),
-            w("Slow walking lunges", "Rolige gående utfall", 40, IllustrationType.WALKING_LUNGE, "walking lunges"),
+            w("Leg swings, both sides", "Beinsving, begge sider", 40, "leg_swing", "leg swings warm up"),
+            w("Slow walking lunges", "Rolige gående utfall", 40, "walking_lunge", "walking lunges"),
         )
         items += pick(lunge, variant)
     }
     if (PUSH in patterns) {
         val push = listOf(
-            w("Arm circles, forward and back", "Armsirkler forover og bakover", 30, IllustrationType.ARM_CIRCLES, "arm circles warm up"),
+            w("Arm circles, forward and back", "Armsirkler forover og bakover", 30, "arm_circles", "arm circles warm up"),
             w("Easy push-ups (on knees or against a bench)", "Lette armhevinger (på knærne eller mot benk)", 30,
-                IllustrationType.PUSHUP_INCLINE, "incline push up"),
-            w("Plank, easy hold", "Planke, rolig hold", 30, IllustrationType.PLANK, "plank form"),
+                "pushup_incline", "incline push up"),
+            w("Plank, easy hold", "Planke, rolig hold", 30, "plank", "plank form"),
         )
         items += pick(push, variant, 2)
     }
@@ -133,23 +133,23 @@ fun warmupFor(day: WorkoutDay, equipment: Set<Equipment>, variant: Int = 0): Lis
         val pull = listOfNotNull(
             if (RESISTANCE_BANDS in equipment) {
                 w("Band pull-aparts in front of the chest", "Strikk trukket fra hverandre foran brystet", 30,
-                    IllustrationType.SCAP_SQUEEZE, "band pull apart")
+                    "band_pull_apart", "band pull apart")
             } else {
-                w("Squeeze the shoulder blades together", "Klem skulderbladene sammen", 30, IllustrationType.SCAP_SQUEEZE,
+                w("Squeeze the shoulder blades together", "Klem skulderbladene sammen", 30, "scap_squeeze",
                     "scapular squeeze exercise")
             },
-            w("Slow supermans", "Rolige supermans", 30, IllustrationType.SUPERMAN, "superman exercise"),
+            w("Slow supermans", "Rolige supermans", 30, "superman", "superman exercise"),
             if (PULL_UP_BAR in equipment) {
-                w("Hang loosely from the bar", "Heng løst i stanga", 20, IllustrationType.DEAD_HANG, "dead hang")
+                w("Hang loosely from the bar", "Heng løst i stanga", 20, "dead_hang", "dead hang")
             } else null,
         )
         items += pick(pull, variant)
     }
     if (HINGE in patterns || CORE in patterns) {
         val core = listOf(
-            w("Cat-cow on all fours", "Katt og ku på alle fire", 30, IllustrationType.CAT_COW, "cat cow stretch"),
-            w("Bird dog, slow", "Bird dog, rolig", 30, IllustrationType.BIRD_DOG, "bird dog exercise"),
-            w("Dead bug, slow", "Dead bug, rolig", 30, IllustrationType.DEAD_BUG, "dead bug exercise"),
+            w("Cat-cow on all fours", "Katt og ku på alle fire", 30, "cat_cow", "cat cow stretch"),
+            w("Bird dog, slow", "Bird dog, rolig", 30, "bird_dog", "bird dog exercise"),
+            w("Dead bug, slow", "Dead bug, rolig", 30, "dead_bug", "dead bug exercise"),
         )
         items += pick(core, variant)
     }

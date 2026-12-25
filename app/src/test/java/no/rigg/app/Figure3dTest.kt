@@ -36,6 +36,19 @@ class Figure3dTest {
         }
     }
 
+    /** Oppvarmingen: alle variantene, med og uten utstyr, har en 3D-figur. Og ingen bilder ligger ubrukt i appen. */
+    @Test
+    fun everyWarmupHasAFigure() {
+        val day = WorkoutDay("Test", ExerciseLibrary.all.distinctBy { it.pattern }.map { PlannedExercise(it.id, 3, "8-12", 60) })
+        val single = day.exercises.map { day.copy(exercises = listOf(it)) } // korte dager, så ingenting kuttes fra oppvarmingen
+        val figures = (single + day).flatMap { d ->
+            listOf(emptySet(), Equipment.entries.toSet()).flatMap { eq -> (0 until 60).flatMap { warmupFor(d, eq, it) } }
+        }.map { it.figure }.toSet()
+        assertEquals(emptySet<String>(), figures - Figures3d.FIGURES)
+        val used = figures + ExerciseLibrary.all.map { Figures3d.folder(it.id) }
+        assertEquals(emptySet<String>(), Figures3d.FIGURES - used)
+    }
+
     /** Musklene er malt på figuren, så øvelser som deler bilder må ha samme vekting. */
     @Test
     fun sharedFiguresShowTheSameMuscles() {

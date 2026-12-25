@@ -262,11 +262,11 @@ private fun WarmupView(vm: AppViewModel, items: List<WarmupItem>, state: GuidedW
         // Scenen med figuren og nedtellingen.
         Row(
             Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(24.dp)).background(colors.surfaceVariant)
-                .padding(horizontal = 12.dp),
+                .padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             key(index) {
-                ExerciseIllustration(item.figure, modifier = Modifier.size(170.dp), animate = true)
+                Figure3d(item.figure, Modifier.size(190.dp).clip(RoundedCornerShape(24.dp)), animate = true)
             }
             Text(
                 formatDuration(left ?: item.seconds),
@@ -294,7 +294,7 @@ private fun WarmupView(vm: AppViewModel, items: List<WarmupItem>, state: GuidedW
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FigureTile(w.figure, size = 36.dp)
+                Figure3dTile(w.figure, size = 36.dp)
                 Text(
                     w.name,
                     Modifier.weight(1f),
@@ -337,12 +337,7 @@ private fun WarmupInfoDialog(item: WarmupItem, onDismiss: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(20.dp)).background(colors.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                ExerciseIllustration(item.figure, modifier = Modifier.size(200.dp), animate = true)
-            }
+            Figure3d(item.figure, Modifier.size(220.dp).clip(RoundedCornerShape(20.dp)), animate = true)
             Text(item.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             Text(
                 tr("Warm-up · ${formatDuration(item.seconds)}", "Oppvarming · ${formatDuration(item.seconds)}"),

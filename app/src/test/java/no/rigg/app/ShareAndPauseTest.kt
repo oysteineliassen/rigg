@@ -67,7 +67,7 @@ class ShareAndPauseTest {
     fun warmupHasFigures() = english {
         val day = WorkoutDay("Test", listOf(PlannedExercise("goblet_squat", 3, "8-12", 75), PlannedExercise("pushup", 3, "8-12", 75)))
         val w = warmupFor(day, setOf(Equipment.DUMBBELLS))
-        assertEquals(IllustrationType.JUMPING_JACK, w.first().figure)
-        assertTrue(w.any { it.figure == IllustrationType.SQUAT })
+        assertEquals("jumping_jack", w.first().figure)
+        assertTrue(w.any { it.figure == "air_squat" })
     }
 }
