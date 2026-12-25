@@ -113,7 +113,17 @@ val downloadFonts by tasks.registering {
             if (!target.exists()) {
                 val url = "https://raw.githubusercontent.com/google/fonts/main/$path"
                 logger.lifecycle("Laster ned $name")
-                URI(url).toURL().openStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+                // GitHub svarer av og til 503. Prøv noen ganger før bygget stoppes, og skriv fila først når alt er hentet.
+                var tries = 0
+                while (!target.exists()) {
+                    try {
+                        target.writeBytes(URI(url).toURL().openStream().use { it.readBytes() })
+                    } catch (e: java.io.IOException) {
+                        if (++tries == 5) throw e
+                        logger.lifecycle("  ${e.message}, prøver igjen")
+                        Thread.sleep(tries * 5000L)
+                    }
+                }
             }
         }
     }
