@@ -10,7 +10,7 @@ SIZE = 560  # 49 rammer i full størrelse må få plass i minnet (SOURCE_PX i Fi
 BG = (38, 37, 35, 255)  # surfaceVariant i mørkt tema (0xFF262523), så figuren glir inn i flisene
 # Holdøvelser: figuren rører seg nesten ikke, så støy og komprimering ses som flimmer. Nabobildene jevnes ut, og
 # bildene komprimeres mindre.
-HOLD = {"plank", "side_plank"}
+HOLD = {"plank", "side_plank", "dead_hang", "wall_sit", "hollow_hold"}
 
 
 def steady(ims, reach=5):

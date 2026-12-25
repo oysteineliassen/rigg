@@ -7,11 +7,12 @@ Sjekk:   SJEKK=1 b3d/bin/python rigg3d.py <øvelse> x   (måler om armene går i
 Hver øvelse er en funksjon som setter figuren i stilling for s = 0..1 (start -> slutt) og sier hvor manualene
 holdes. Rammeverket tar seg av kropp, muskelfarger (samme vekting som muskelkartet i appen), grep og lys.
 Kroppen leses i hud.py, og musklene er tegnet i muskler.py.
-        HOPP=1 ser etter ledd som hopper mellom bildene.
+        HOPP=1 ser etter ledd som hopper mellom bildene, og UTSNITT=1 foreslår kamerautsnittet.
+De fleste øvelsene uten vektstang og benk ligger i flere_ovelser.py.
 Nærbilde til kontroll: NAER="x,y,z,zoom[,vinkel]". Færre prøver (raskere, mer korn): PROVER=12.
 Annen kameravinkel og -høyde: KAMERA=120 HOYDE=1.5.
 """
-import math, os, sys
+import math, os, re, sys
 import bpy
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion
@@ -20,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hud, muskler
 
 HERE = hud.HERE
+TOOLS = os.path.dirname(os.path.abspath(__file__))
 EX = sys.argv[1] if len(sys.argv) > 1 else "goblet_squat"
 OUT = sys.argv[2] if len(sys.argv) > 2 else HERE
 NFRAMES = int(sys.argv[3]) if len(sys.argv) > 3 else 0
@@ -78,37 +80,14 @@ def skin_maps():
     return out
 
 
-# Samme vekting som MuscleWeights.kt (for øvelsene med 3D-figur). >= 0,75 mye (rød), >= 0,4 middels (oransje).
-WEIGHTS = {
-    "goblet_squat": dict(QUADS=1, GLUTES_HAMS=.6, ABS=.3, BACK=.2),
-    "db_shoulder_press": dict(SHOULDERS=1, TRICEPS=.5, BACK=.2, ABS=.2),
-    "db_curl": dict(BICEPS=1),
-    "rdl_db": dict(GLUTES_HAMS=1, BACK=.5),
-    "db_lunge": dict(QUADS=1, GLUTES_HAMS=.7),
-    "db_lateral_raise": dict(SHOULDERS=1, BACK=.2),
-    "bb_bench": dict(CHEST=1, TRICEPS=.5, SHOULDERS=.4),
-    "db_bench": dict(CHEST=1, TRICEPS=.5, SHOULDERS=.4),
-    "bb_row": dict(BACK=1, BICEPS=.5, SHOULDERS=.4, GLUTES_HAMS=.3),
-    "db_row": dict(BACK=1, BICEPS=.5, SHOULDERS=.4),
-    "bb_deadlift": dict(GLUTES_HAMS=1, BACK=.7, QUADS=.4),
-    "bb_squat": dict(QUADS=1, GLUTES_HAMS=.7, BACK=.3, ABS=.3),
-    "kb_swing": dict(GLUTES_HAMS=1, BACK=.5, ABS=.3, SHOULDERS=.2),
-    "bulgarian": dict(QUADS=1, GLUTES_HAMS=.7),
-    "db_bulgarian": dict(QUADS=1, GLUTES_HAMS=.7),
-    "hip_thrust_db": dict(GLUTES_HAMS=1, QUADS=.2),
-    "kb_press": dict(SHOULDERS=1, TRICEPS=.5, ABS=.3, BACK=.2),
-    "kb_deadlift": dict(GLUTES_HAMS=1, BACK=.5, QUADS=.4),
-    "db_front_squat": dict(QUADS=1, GLUTES_HAMS=.6, ABS=.3, BACK=.2),
-    "db_rear_fly": dict(SHOULDERS=1, BACK=.6),
-    "pushup": dict(CHEST=1, TRICEPS=.5, SHOULDERS=.4, ABS=.25),
-    "air_squat": dict(QUADS=1, GLUTES_HAMS=.6),
-    "reverse_lunge": dict(QUADS=1, GLUTES_HAMS=.7),
-    "glute_bridge": dict(GLUTES_HAMS=1),
-    "plank": dict(ABS=1, SHOULDERS=.2),
-    "side_plank": dict(ABS=1, SHOULDERS=.2),
-    "pullup": dict(BACK=1, BICEPS=.6, SHOULDERS=.3, ABS=.2),
-    "dips_chair": dict(TRICEPS=1, CHEST=.5, SHOULDERS=.3),
-}
+# Muskelvektene leses rett fra appen, så figuren alltid får samme farger som muskelkartet der.
+# >= 0,75 mye (rød), >= 0,4 middels (oransje).
+def read_weights():
+    src = open(os.path.join(TOOLS, "../../app/src/main/java/no/rigg/app/MuscleWeights.kt"), encoding="utf-8").read()
+    return {e: {m: float(w) for m, w in re.findall(r"(\w+) to ([\d.]+)", ws)} for e, ws in re.findall(r'"(\w+)" to w\(([^)]*)\)', src)}
+
+
+WEIGHTS = read_weights()
 
 
 def uv_image(maps, a):
@@ -526,6 +505,12 @@ steel, _ = mat("staal", (0.10, 0.10, 0.11), 0.42, 0.3)
 vinyl, _ = mat("skai", (0.045, 0.045, 0.052), 0.42, 0.0)
 iron, _ = mat("stoepejern", (0.085, 0.087, 0.098), 0.42, 0.0)   # lysere enn gummien: kettlebellen er ofte i skyggen
 rubber, _ = mat("gummi", (0.03, 0.03, 0.035), 0.6, 0.0)
+elastic, _ = mat("strikk", (0.02, 0.17, 0.24), 0.45, 0.0)      # blågrønn, så den skiller seg fra musklene
+webbing, _ = mat("stropp", (0.30, 0.30, 0.32), 0.6, 0.0)
+wood, _ = mat("kasse", (0.075, 0.075, 0.082), 0.55, 0.0)
+top, tb = mat("bordplate", (0.05, 0.05, 0.056), 0.8, 0.0)
+tb.inputs["Specular IOR Level"].default_value = 0.2       # ellers blir den hvit av kantlyset
+cloth, _ = mat("haandkle", (0.22, 0.23, 0.25), 0.9, 0.0)
 chrome, _ = mat("krom", (0.75, 0.75, 0.78), 0.18, 1.0)
 HEAD_R, HEAD_H, HANDLE_R, HANDLE_L = 0.06, 0.1, 0.017, 0.155
 DB_OFF = HANDLE_L / 2 + HEAD_H / 2
@@ -569,6 +554,8 @@ class Gear:
 
     def handle(self):
         """Håndtaket tommelen går rundt: (senter, akse, radius)."""
+        if not self.shapes():
+            return None
         c, a, r, _ = self.shapes()[0]
         return c, a, r
 
@@ -683,6 +670,125 @@ class Bench(Gear):
         q = p - self.c
         x, y = (q.y, q.x) if self.across else (q.x, q.y)
         return min(self.W / 2 - abs(x), self.length / 2 - abs(y), self.TOP - q.z, q.z - self.TOP + 0.075)
+
+
+class Block(Gear):
+    """Kasse, trinn, vegg eller håndkle: en boks med bunnen på gulvet. Størrelsen settes når den plasseres."""
+    def __init__(self, name, m, bevel=0.012):
+        super().__init__(name, [box((1, 1, 1), (0, 0, 0.5), m)])
+        b = self.parts[0].modifiers.new("kant", "BEVEL")
+        b.width, b.segments = bevel, 3
+        self.parts[0].location = (0, 0, 0)
+        self.co = [v.co + Vector((0, 0, 0.5)) for v in self.parts[0].data.vertices]
+
+    def place(self, x, y, size, z=0.0):
+        super().place(Vector((x, y, FEET_Z + z)))
+        self.size = Vector(size)
+        # Selve formen skaleres (ikke objektet), så kantene blir like avrundet uansett størrelse.
+        for v, co in zip(self.parts[0].data.vertices, self.co):
+            v.co = (co.x * size[0], co.y * size[1], co.z * size[2])
+        self.parts[0].data.update()
+
+    def depth(self, p):
+        if self.parts[0].hide_render:
+            return -1.0
+        q, h = p - self.c, self.size
+        return min(h.x / 2 - abs(q.x), h.y / 2 - abs(q.y), h.z - q.z, q.z)
+
+
+class Table(Gear):
+    """Bord med tynne bein. [place] setter midten på kanten figuren holder i; bordet ligger videre mot -y."""
+    TOP, W, D, T = 0.76, 1.30, 0.75, 0.036
+
+    def __init__(self, name):
+        parts = [box((self.W, self.D, self.T), (0, -self.D / 2, self.TOP - self.T / 2), top, .008)]
+        for x in (-1, 1):
+            for y in (0.09, self.D - 0.05):
+                parts.append(box((.035, .035, self.TOP - self.T), (x * (self.W / 2 - .05), -y, (self.TOP - self.T) / 2), steel, .004))
+        super().__init__(name, parts)
+
+    def place(self, y):
+        super().place(Vector((0, y, FEET_Z)))
+
+    def shapes(self):
+        # Kanten fingrene legger seg over.
+        return [(self.c + Vector((0, -self.T / 2, self.TOP - self.T / 2)), X, self.T / 2, self.W / 2)]
+
+    def solids(self):
+        return []
+
+    def depth(self, p):
+        if self.parts[0].hide_render:
+            return -1.0
+        q = p - self.c
+        return min(self.W / 2 - abs(q.x), -q.y, q.y + self.D, self.TOP - q.z, q.z - self.TOP + self.T)
+
+
+class Handle(Gear):
+    """Håndtak til strikk, slynger og hoppetau. Aksen er lokal z."""
+    R = 0.016
+
+    def __init__(self, name):
+        q = self.R
+        self.grip = lathe([(0, -.5), (q * .8, -.5), (q, -.47), (q, .47), (q * .8, .5), (0, .5)], rubber)
+        caps = [lathe([(0, -.006), (q + .004, -.006), (q + .004, .006), (0, .006)], satin) for _ in range(2)]
+        super().__init__(name, [self.grip] + caps)
+
+    def place(self, center, axis, length=0.125):
+        super().place(center, axis)
+        self.h = length / 2
+        self.grip.scale.z = length
+        for c, sg in zip(self.parts[1:], (1, -1)):
+            c.location.z = sg * self.h
+
+    def shapes(self):
+        return [(self.c, self.a, self.R, self.h)]
+
+
+class Cord(Gear):
+    """Strikk, stropp eller tau: en myk slange gjennom punkter. Settes på nytt for hver stilling."""
+    def __init__(self, name, r, m):
+        self.cu = bpy.data.curves.new(name, "CURVE")
+        self.cu.dimensions, self.cu.bevel_depth, self.cu.bevel_resolution, self.cu.use_fill_caps = "3D", r, 5, True
+        self.cu.materials.append(m)
+        o = bpy.data.objects.new(name, self.cu)
+        bpy.context.scene.collection.objects.link(o)
+        super().__init__(name, [o])
+
+    def place(self, *paths):
+        """[paths]: lister med punkter, eller (tykkelse, liste)."""
+        self.root.location = (0, 0, 0)
+        self.paths = [p[1] if isinstance(p, tuple) else p for p in paths]
+        self.cu.splines.clear()
+        for path in paths:
+            k, pts = path if isinstance(path, tuple) else (1.0, path)
+            sp = self.cu.splines.new("POLY")
+            sp.points.add(len(pts) - 1)
+            for q, p in zip(sp.points, pts):
+                q.co, q.radius = (*p, 1), k
+            sp.use_smooth = True
+        self.show(True)
+
+    def handle(self):
+        return None
+
+
+class Post(Gear):
+    """Stolpe til å feste strikken i."""
+    def __init__(self, name):
+        parts = [lathe([(0, 0), (.021, 0), (.021, 1.75), (.017, 1.757), (0, 1.757)], satin),
+                 lathe([(0, 0), (.13, 0), (.135, .004), (.135, .012), (.13, .016), (0, .016)], steel)]
+        self.ring = lathe([(.0215, -.012), (.03, -.012), (.03, .012), (.0215, .012)], steel)
+        super().__init__(name, parts + [self.ring])
+
+    def place(self, x, y, h):
+        """[h]: høyden strikken er festet i. Gir festepunktet."""
+        super().place(Vector((x, y, FEET_Z)))
+        self.ring.location.z = h
+        return Vector((x, y, FEET_Z + h))
+
+    def shapes(self):
+        return []
 
 
 class Kettlebell(Gear):
@@ -1149,8 +1255,14 @@ def split_squat(e):
     BENCH.place(0, back.y - 0.015 + Bench.W / 2, 1.0, across=True)
 
 
-def hands_on_hips():
+def hands_on_hips(follow=0.0):
+    """[follow]: 0 = hendene følger magen, 1 = bekkenet (når overkroppen bøyes, og hoftene blir stående)."""
     F = body_frame("spine05")
+    if follow:
+        R = body_frame("root")
+        at = Vector((0, 0, 0.30))
+        q = F.to_quaternion().slerp(R.to_quaternion(), follow)
+        F = Matrix.Translation((F @ at).lerp(R @ at, follow)) @ q.to_matrix().to_4x4() @ Matrix.Translation(-at)
     D = F.to_3x3()
     for side, sx in SIDES:
         free_arm(side, sx, F @ Vector((0.245 * sx, 0.045, 0.325)), D @ Vector((sx, 0.55, 0)),
@@ -1331,10 +1443,8 @@ def back_y(z):
     return max(v.y for v in V[:BODY_N] if abs(v.z - z) < 0.012 and abs(v.x) < 0.12)
 
 
-def ex_glute_bridge(s):
-    # Ligger på ryggen. Skuldrene og hodet blir i gulvet mens hofta løftes til kropp og lår er på linje.
-    e = s * s * (3 - 2 * s)
-    up = 28 * e
+def supine(up=0.0):
+    """Ligger på ryggen med hodet mot +y. [up]: grader hofta er løftet, mens skuldrene og hodet blir i gulvet."""
     rot(PB["root"], X, -90 - up, Vector((0, 0, 0)))
     rot(PB["spine01"], X, up * 0.35)
     # Ryggen hviler på det laveste punktet, uansett hvor bøyd den er.
@@ -1354,6 +1464,11 @@ def ex_glute_bridge(s):
             lo = mid
         else:
             hi = mid
+
+
+def ex_glute_bridge(s):
+    # Ligger på ryggen. Skuldrene og hodet blir i gulvet mens hofta løftes til kropp og lår er på linje.
+    supine(28 * s * s * (3 - 2 * s))
     for side, sx in SIDES:
         leg(side, Vector((0.17 * sx, -0.40, ankle_rest(side).z)), Vector((0.05 * sx, -0.6, 1)),
             foot_dir=Vector((0.10 * sx, -0.9, -0.42)))
@@ -1367,21 +1482,25 @@ def ex_glute_bridge(s):
 BACK_POINTS = [(0.2, "root"), (0.3, "spine05"), (0.45, "spine03"), (0.6, "spine01"), (0.7, "spine01"), (0.78, "spine01")]
 
 
-def prone(shoulder_h, ball_y):
-    """Magen ned og kroppen strak fra tærne til hodet (mot -y), med skulderleddet i høyden [shoulder_h] over gulvet."""
-    ball = Vector((0, ball_y, FEET_Z + 0.03))
-    toe = Vector((0, -0.42, -0.9)).normalized()
+def prone(shoulder_h, ball_y, feet=0.0, toe=Vector((0, -0.42, -0.9)), yaw=0.0):
+    """Magen ned og kroppen strak fra tærne til hodet (mot -y), med skulderleddet i høyden [shoulder_h] over gulvet.
+    [feet]: høyden på det føttene står på. [toe]: retningen fra ankelen til fotballen. [yaw]: kroppen svinges
+    sidelengs rundt føttene (grader, positivt mot +x)."""
+    ball = Vector((0, ball_y, FEET_Z + feet + 0.03))
+    toe = toe.normalized()
     back = ball - toe * (REST["toe3-1.L"][0] - REST["foot.L"][0]).length    # ankelen
     long = REST["upperarm01.L"][0].z - REST["foot.L"][0].z
     phi = math.asin((FEET_Z + shoulder_h - back.z) / long)
     rot(PB["root"], X, 90 - math.degrees(phi), Vector((0, 0, 0)))
     F = body_frame("root")
     move_root(back - F @ Vector((0, REST["foot.L"][0].y, REST["foot.L"][0].z)))
+    if yaw:
+        rot(PB["root"], Z, yaw, back)
     for side, sx in SIDES:
         ankle = back + X * 0.12 * sx
         for _ in range(3):
             leg(side, ankle, Vector((0, -0.2, -1)), foot_dir=toe)
-            low = max(FEET_Z + 0.023 - PB[f"toe{t}-1.{side}"].head.z for t in range(1, 6))
+            low = max(FEET_Z + feet + 0.023 - PB[f"toe{t}-1.{side}"].head.z for t in range(1, 6))
             if abs(low) < 0.0005:
                 break
             ankle = ankle + Z * low
@@ -1454,27 +1573,38 @@ def ex_side_plank(s):
     return no_grip()
 
 
-def ex_pullup(s):
-    # Fra heng med strake armer til haka er over stanga.
-    e = s * s * (3 - 2 * s)
-    l1, l2, hand = arm_lengths("L")
-    w = 0.33
-    bar = Vector((0, -0.10, FEET_Z + 2.36))
+def pull(e, w=0.33, under=False, legs=None, bar_h=2.36):
+    """Henger i tverrliggeren: [e] = 0 med strake armer, 1 med haka over stanga. [w]: halv avstand mellom hendene,
+    [under]: håndflatene mot ansiktet, [legs]: setter beina (standard: litt bøyde knær)."""
+    bar = Vector((0, -0.10, FEET_Z + bar_h))
     low = bar.z - 1.46
     high = bar.z - 0.90
     move_root(Vector((0, 0.10 + 0.07 * math.sin(math.pi * e) - 0.02 * e, low + (high - low) * e)))
     rot(PB["root"], X, -4 - 10 * e)
     rot(PB["neck01"], X, -4 * e)
-    for side, sx in SIDES:
-        F = body_frame("root")
-        leg(side, F @ (ankle_rest(side) + Vector((-0.10 * sx, 0.10, 0.045))), Vector((0, -1, 0)), foot_dir=Vector((0, -0.55, -0.85)))
+    if legs:
+        legs()
+    else:
+        for side, sx in SIDES:
+            F = body_frame("root")
+            leg(side, F @ (ankle_rest(side) + Vector((-0.10 * sx, 0.10, 0.045))), Vector((0, -1, 0)), foot_dir=Vector((0, -0.55, -0.85)))
     at = []
     a = math.radians(165 - 125 * e)
     for side, sx in SIDES:
-        at.append(grip(side, sx, bar + X * w * sx, BAR_R, Vector((0, -1, 0.1)), Vector((-0.06 * sx, 0.1, 1)),
-                       Vector((sx, -0.1 - 0.3 * e, -0.9)), lift=Vector((sx * math.sin(a), -0.1, -math.cos(a)))))
+        if under:
+            n, f, hint = Vector((0, 1, 0.1)), Vector((0, -0.1, 1)), Vector((0.25 * sx, -1, -0.7))
+            lift = Vector((0.25 * sx, -math.sin(a), -math.cos(a)))
+        else:
+            n, f, hint = Vector((0, -1, 0.1)), Vector((-0.06 * sx, 0.1, 1)), Vector((sx, -0.1 - 0.3 * e, -0.9))
+            lift = Vector((sx * math.sin(a), -0.1, -math.cos(a)))
+        at.append(grip(side, sx, bar + X * w * sx, BAR_R, n, f, hint, lift=lift))
     PULLBAR.place((at[0] + at[1]) / 2, X)
     return [PULLBAR]
+
+
+def ex_pullup(s):
+    # Fra heng med strake armer til haka er over stanga.
+    return pull(s * s * (3 - 2 * s))
 
 
 def ex_dips_chair(s):
@@ -1497,6 +1627,9 @@ def ex_dips_chair(s):
     BENCH.place(0, edge - 0.03 + Bench.W / 2, 1.0, across=True)
     return no_grip()
 
+
+# Resten av øvelsene (strikk, slynger, kjerne, kondisjon ...). Samme navnerom, bare delt opp så fila ikke blir for lang.
+exec(compile(open(os.path.join(TOOLS, "flere_ovelser.py"), encoding="utf-8").read(), "flere_ovelser.py", "exec"))
 
 EXERCISES = {
     # navn: (funksjon, kameravinkel fra forsiden, høyde over midten[, midtpunkt i høyden, avstand])
@@ -1528,6 +1661,7 @@ EXERCISES = {
     "side_plank": (ex_side_plank, 18, 0.7, 0.3, 4.6),
     "pullup": (ex_pullup, 150, 0.6, 0.68, 5.4),
     "dips_chair": (ex_dips_chair, 112, 0.9, 0.4, 4.0),
+    **MORE,
 }
 
 # ======================================================================== MATERIALE, LYS, KAMERA
@@ -1577,6 +1711,10 @@ DB = [Dumbbell("manual_v"), Dumbbell("manual_h")]
 # Små skiver der store ville skjult armene og brystet.
 BAR, BAR_S = Barbell("stang"), Barbell("stang_liten", 0.165)
 BENCH, KB, PULLBAR = Bench("benk"), Kettlebell("kettlebell"), PullUpBar("heng")
+BOX, WALL, TOWEL, TABLE = Block("kasse", wood), Block("vegg", wood, 0.004), Block("haandkle", cloth, 0.004), Table("bord")
+HND = [Handle("haandtak_v"), Handle("haandtak_h")]
+BAND, STRAP, POST = Cord("strikk", 0.0075, elastic), Cord("stropp", 0.007, webbing), Post("stolpe")
+SURFACES = [BENCH, BOX, WALL, TABLE]
 GRIP_SIDES = "LR"   # hendene som holder noe
 
 floor_m, _ = mat("gulv", (0.018, 0.018, 0.021), 0.9)
@@ -1628,7 +1766,8 @@ sc.collection.objects.link(cam)
 sc.camera = cam
 cam_d.lens = 60
 dist = cam_dist
-center = Vector((0, 0.08, FEET_Z + (TOP_Z - FEET_Z) * cam_mid))
+cam_pan = rest_cam[2] if len(rest_cam) > 2 else 0.0      # utsnittet flyttet mot høyre i bildet
+center = Vector((0, 0.08, FEET_Z + (TOP_Z - FEET_Z) * cam_mid)) + Vector((math.cos(a), math.sin(a), 0)) * cam_pan
 cam.location = center + Vector((dist * math.sin(a), -dist * math.cos(a), cam_up))
 # Gulvet fanger bare skyggen. Det dekker figuren og et stykke mot kameraet; et stort gulv ga likt bilde, men mye tregere.
 floor.scale = (4.4 / 60, 4.4 / 60, 1)
@@ -1644,6 +1783,11 @@ if os.environ.get("NAER"):
         cam.location = tgt.location + Vector((3 * math.sin(math.radians(va[0])), -3 * math.cos(math.radians(va[0])), 0.6))
     cam_d.lens = 60 * zoom
 tc = cam.constraints.new("TRACK_TO"); tc.target = tgt; tc.track_axis = "TRACK_NEGATIVE_Z"
+
+
+def frame_s(k, n):
+    """Hvor i bevegelsen bilde [k] av [n] er. Mykt i endene; øvelser i LOOPS går rundt i jevn fart."""
+    return k / n if EX in LOOPS else (1 - math.cos(math.pi * k / (n - 1))) / 2
 
 
 def pose(s):
@@ -1672,7 +1816,7 @@ def gear_overlap(used):
         for o in used:
             if o is not g:
                 worst = max([worst] + [min(r - (p - c - a * (p - c).dot(a)).length, h - abs((p - c).dot(a))) for p in pts for c, a, r, h in o.solids()])
-        worst = max([worst] + [BENCH.depth(p) for p in pts])
+        worst = max([worst] + [g.depth(p) for g in SURFACES for p in pts])
     return round(worst * 100, 1)
 
 
@@ -1712,9 +1856,23 @@ def check_arms():
             if top.startswith(("finger", "metacarpal", "wrist")):
                 continue
             depth = max([min(r - (v - c - a * (v - c).dot(a)).length, h - abs((v - c).dot(a))) for c, a, r, h in solids] + [0])
-            depth = max(depth, BENCH.depth(v))
+            depth = max([depth] + [g.depth(v) for g in SURFACES])
             if depth > 0.003:
                 gear[top] = max(gear.get(top, 0), round(depth * 100, 1))
+        # Strikk og tau som går inn i kroppen (cm), målt hver centimeter.
+        cords, whole = {}, BVHTree.FromPolygons(vs, [list(p.vertices) for p in me.polygons if p.vertices[0] < BODY_N])
+        for g in GEAR:
+            if isinstance(g, Cord) and not g.parts[0].hide_render:
+                for path in g.paths:
+                    for p, q in zip(path, path[1:]):
+                        for k in range(int((q - p).length / 0.01) + 1):
+                            c = p.lerp(q, min(1.0, k * 0.01 / max((q - p).length, 1e-6)))
+                            loc, nor, face, dist = whole.find_nearest(c)
+                            depth = (loc - c).dot(nor)
+                            if depth > 0.003:
+                                i = min((i for i in range(BODY_N) if i in wmap), key=lambda i: (vs[i] - loc).length_squared)
+                                top = max(wmap[i].items(), key=lambda kv: kv[1])[0]
+                                cords[top] = max(cords.get(top, 0), round(depth * 100, 1))
         low = {sd: round((min(v.z for i, v in enumerate(vs) if i in wmap and sum(w for b, w in wmap[i].items() if b.startswith(("foot", "toe")) and b.endswith(sd)) > 0.5)
                           - FEET_Z) * 100, 1) for sd, _ in SIDES}
         # Alt annet enn føttene som går ned i gulvet (cm), for øvelser der hender, albuer eller rygg hviler der.
@@ -1724,8 +1882,9 @@ def check_arms():
                 top = max(wmap[i].items(), key=lambda kv: kv[1])[0]
                 floor[top] = max(floor.get(top, 0), round((FEET_Z - v.z) * 100, 1))
         near = {n: round((min(v.z for i, v in enumerate(vs) if bone_w(i, *b) > 0.5) - FEET_Z) * 100, 1)
-                for n, b in (("hånd", ("finger", "metacarpal", "wrist")), ("albue", ("lowerarm",)), ("rygg", ("spine",)), ("hode", ("head",)))}
+                for n, b in (("hånd", ("finger", "metacarpal", "wrist")), ("albue", ("lowerarm",)), ("rygg", ("spine",)), ("sete", ("pelvis", "upperleg01")), ("kne", ("upperleg02", "lowerleg01")), ("hode", ("head",)))}
         ev.to_mesh_clear()
+        print(f"SNOR {EX} s={s}: {cords}")
         print(f"GULV {EX} s={s}: under {floor} | lavest over gulvet {near}")
         print(f"KOLLISJON {EX} s={s}: arm/kropp {worst * 100:.1f} {by} | utstyr/kropp {gear} | utstyr/utstyr {gear_overlap(used)} | fot over gulvet {low}")
     for m in body.modifiers:
@@ -1741,24 +1900,48 @@ if os.environ.get("LEDD"):
         print("LEDD", s, {n: tuple(round(x, 3) for x in PB[n].head) for n in names})
 elif os.environ.get("SJEKK"):
     check_arms()
+if os.environ.get("UTSNITT"):
+    # Finner utsnittet (midtpunkt i høyden, avstand, flytting mot høyre) som rommer figuren og utstyret i hele bevegelsen.
+    from bpy_extras.object_utils import world_to_camera_view
+    pts = []
+    for k in range(0, 49, 3):
+        pose(frame_s(k, 49))
+        upd()
+        pts += [p.copy() for b in PB if b.name.startswith(("head", "finger", "toe", "lowerarm01", "lowerleg01", "upperarm01", "pelvis", "foot")) for p in (b.head, b.tail)]
+        pts.append(body_frame("head") @ Vector((0, 0, TOP_Z)))
+        for g in GEAR:
+            if not g.parts[0].hide_render:
+                pts += [q for path in g.paths for q in path] if isinstance(g, Cord) else [o.matrix_world @ Vector(c) for o in g.parts for c in o.bound_box]
+    right = Vector((math.cos(a), math.sin(a), 0))
+    for _ in range(25):
+        c0 = Vector((0, 0.08, FEET_Z + (TOP_Z - FEET_Z) * cam_mid)) + right * cam_pan
+        tgt.location = c0
+        cam.location = c0 + Vector((cam_dist * math.sin(a), -cam_dist * math.cos(a), cam_up))
+        bpy.context.view_layer.update()
+        q = [world_to_camera_view(sc, cam, p) for p in pts]
+        x0, x1, y0, y1 = min(p.x for p in q), max(p.x for p in q), min(p.y for p in q), max(p.y for p in q)
+        w = cam_dist * 36 / cam_d.lens
+        cam_pan += ((x0 + x1) / 2 - 0.5) * w * 0.8
+        cam_mid += ((y0 + y1) / 2 - 0.5) * w / (TOP_Z - FEET_Z) * 0.8
+        cam_dist = max(3.9, cam_dist * (max(x1 - x0, y1 - y0) / 0.86))
+    print(f"UTSNITT {EX} {cam_mid:.2f} {cam_dist:.1f} {cam_pan:.2f} | x {x0:.2f}-{x1:.2f} y {y0:.2f}-{y1:.2f}")
 elif os.environ.get("HOPP"):
     # Ser etter ledd som hopper: størst endring i farten fra bilde til bilde (cm), for 49 bilder.
     tr = []
     for k in range(49):
-        pose((1 - math.cos(math.pi * k / 48)) / 2)
+        pose(frame_s(k, 49))
         tr.append({b.name: b.head.copy() for b in PB if b.name.startswith(("upperarm01", "lowerarm01", "wrist", "lowerleg01", "foot", "head", "toe1-1"))})
     top = sorted(((round((tr[k + 1][n] - 2 * tr[k][n] + tr[k - 1][n]).length * 100, 2), n, k) for n in tr[0] for k in range(1, 48)), reverse=True)[:3]
     print("HOPP", EX, top)
-elif not os.environ.get("BARE_OPPSETT"):
+elif not os.environ.get("SJEKK") and not os.environ.get("BARE_OPPSETT"):
     if NFRAMES:
         # Fra start til ytterstilling. Appen spiller dem fram og tilbake, så returen trengs ikke som egne bilder.
-        only = os.environ.get("RAMMER")   # f.eks. "0,24,48": bare disse
-        for k in ([int(x) for x in only.split(",")] if only else range(NFRAMES)):
+        wanted = os.environ.get("RAMMER")   # f.eks. "0,24,48": bare disse
+        for k in ([int(x) for x in wanted.split(",")] if wanted else range(NFRAMES)):
             # FORTSETT=1: hopp over rammer som allerede er rendret (f.eks. etter et avbrudd).
             if os.environ.get("FORTSETT") and os.path.exists(os.path.join(OUT, f"anim_{k:02d}.png")):
                 continue
-            s = (1 - math.cos(math.pi * k / (NFRAMES - 1))) / 2
-            shot(s, os.path.join(OUT, f"anim_{k:02d}.png"))
+            shot(frame_s(k, NFRAMES), os.path.join(OUT, f"anim_{k:02d}.png"))
     else:
         for s, nm in ((0.0, "start"), (0.5, "midt"), (1.0, "slutt")):
             if nm in os.environ.get("BILDER", "start,midt,slutt"):

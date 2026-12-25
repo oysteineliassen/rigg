@@ -520,8 +520,8 @@ private fun StartTimeRow(vm: AppViewModel, log: SessionLog) {
             Text(tr("Time unknown", "Ukjent klokkeslett"), style = MaterialTheme.typography.titleSmall)
             Text(
                 note ?: tr(
-                    "Logged before Rigg saved the time. Used on Strava and for heart rate.",
-                    "Logget før Rigg lagret klokkeslett. Brukes på Strava og for puls.",
+                    "This workout was logged without a time. It is used on Strava and for heart rate.",
+                    "Økta er loggført uten klokkeslett. Det brukes på Strava og for puls.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
