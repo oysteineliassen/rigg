@@ -38,7 +38,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene. Oppvarmingen og delebildet
+ * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene og oppvarmingen. Delebildet
  * bruker strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0)
  * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
  */
@@ -58,19 +58,22 @@ object Figures3d {
         "hamstring_slide", "calf_raise", "calf_raise_db", "dead_bug", "bird_dog", "hollow_hold", "leg_raise",
         "hanging_knee_raise", "hanging_leg_raise", "pallof_press", "russian_twist_db", "suitcase_carry",
         "ab_wheel_alt", "jump_rope", "burpee", "mountain_climber", "high_knees", "thruster_db",
+        // Bare i oppvarmingen (warmupFor i Training.kt), som ellers låner figurene til øvelsene over.
+        "jumping_jack", "hip_hinge", "leg_swing", "arm_circles", "band_pull_apart", "scap_squeeze", "cat_cow",
     )
 
     /** Øvelser med samme bevegelse og samme muskler som en annen, og som derfor bruker bildene dens. */
     internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing", "tempo_squat" to "air_squat")
     const val FRAMES = 49
 
-    /** Bevegelser som går rundt i ett (gange, hoppetau): etter siste ramme kommer den første, i stedet for å spille baklengs. */
-    internal val LOOPS = setOf("suitcase_carry", "jump_rope")
+    /** Bevegelser som går rundt i ett (gange, hoppetau, armsirkler): etter siste ramme kommer den første, i stedet for å spille baklengs. */
+    internal val LOOPS = setOf("suitcase_carry", "jump_rope", "arm_circles")
 
     /** Millisekunder fram og tilbake (eller én runde i [LOOPS]). De raske øvelsene i sitt eget tempo, resten rolig. */
     private val CYCLE_MS = mapOf(
         "jump_rope" to 800, "suitcase_carry" to 1300, "high_knees" to 1000, "mountain_climber" to 1200,
         "jump_squat" to 1900, "box_jump" to 2800, "burpee" to 3600, "negative_pullup" to 4500,
+        "jumping_jack" to 1000, "leg_swing" to 1800, "arm_circles" to 1600, "cat_cow" to 5000,
     )
 
     fun cycleMs(folder: String) = CYCLE_MS[folder] ?: 3000

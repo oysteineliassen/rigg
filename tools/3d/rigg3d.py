@@ -8,7 +8,7 @@ Hver øvelse er en funksjon som setter figuren i stilling for s = 0..1 (start ->
 holdes. Rammeverket tar seg av kropp, muskelfarger (samme vekting som muskelkartet i appen), grep og lys.
 Kroppen leses i hud.py, og musklene er tegnet i muskler.py.
         HOPP=1 ser etter ledd som hopper mellom bildene, og UTSNITT=1 foreslår kamerautsnittet.
-De fleste øvelsene uten vektstang og benk ligger i flere_ovelser.py.
+De fleste øvelsene uten vektstang og benk ligger i flere_ovelser.py. Oppvarmingen ligger i oppvarming.py.
 Nærbilde til kontroll: NAER="x,y,z,zoom[,vinkel]". Færre prøver (raskere, mer korn): PROVER=12.
 Annen kameravinkel og -høyde: KAMERA=120 HOYDE=1.5.
 """
@@ -87,7 +87,17 @@ def read_weights():
     return {e: {m: float(w) for m, w in re.findall(r"(\w+) to ([\d.]+)", ws)} for e, ws in re.findall(r'"(\w+)" to w\(([^)]*)\)', src)}
 
 
-WEIGHTS = read_weights()
+# Oppvarming som ikke er en øvelse i appen, og derfor ikke står i MuscleWeights.kt: musklene den varmer opp.
+WARMUP_WEIGHTS = {
+    "jumping_jack": {"SHOULDERS": 0.5, "CALVES": 0.5, "QUADS": 0.4, "GLUTES_HAMS": 0.4},
+    "hip_hinge": {"GLUTES_HAMS": 1, "BACK": 0.5},
+    "leg_swing": {"GLUTES_HAMS": 0.6, "QUADS": 0.5},
+    "arm_circles": {"SHOULDERS": 1, "BACK": 0.3},
+    "band_pull_apart": {"BACK": 1, "SHOULDERS": 0.6},
+    "scap_squeeze": {"BACK": 1, "SHOULDERS": 0.3},
+    "cat_cow": {"BACK": 1, "ABS": 0.5},
+}
+WEIGHTS = {**read_weights(), **WARMUP_WEIGHTS}
 
 
 def uv_image(maps, a):
@@ -1630,6 +1640,7 @@ def ex_dips_chair(s):
 
 # Resten av øvelsene (strikk, slynger, kjerne, kondisjon ...). Samme navnerom, bare delt opp så fila ikke blir for lang.
 exec(compile(open(os.path.join(TOOLS, "flere_ovelser.py"), encoding="utf-8").read(), "flere_ovelser.py", "exec"))
+exec(compile(open(os.path.join(TOOLS, "oppvarming.py"), encoding="utf-8").read(), "oppvarming.py", "exec"))
 
 EXERCISES = {
     # navn: (funksjon, kameravinkel fra forsiden, høyde over midten[, midtpunkt i høyden, avstand])
@@ -1662,6 +1673,7 @@ EXERCISES = {
     "pullup": (ex_pullup, 150, 0.6, 0.68, 5.4),
     "dips_chair": (ex_dips_chair, 112, 0.9, 0.4, 4.0),
     **MORE,
+    **WARMUP,
 }
 
 # ======================================================================== MATERIALE, LYS, KAMERA

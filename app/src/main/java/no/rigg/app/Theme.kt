@@ -160,16 +160,21 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 @Composable
 fun ExerciseTile(exercise: Exercise, size: Dp = 48.dp, animate: Boolean = false) {
     if (Figures3d.has(exercise.id)) {
-        // 3D-figuren har sin egen (mørke) bakgrunn og fyller hele flisen.
-        Figure3d(exercise.id, Modifier.size(size).clip(RoundedCornerShape(size / 3.5f)), animate)
+        Figure3dTile(exercise.id, size, animate)
     } else {
         FigureTile(illustrationFor(exercise), size, animate)
     }
 }
 
-/** Som [ExerciseTile], men for en figur direkte (oppvarmingen). */
+/** Som [ExerciseTile], men for en 3D-figur direkte (oppvarmingen). Den har sin egen, mørke bakgrunn og fyller hele flisen. */
 @Composable
-fun FigureTile(type: IllustrationType, size: Dp = 48.dp, animate: Boolean = false) {
+fun Figure3dTile(id: String, size: Dp = 48.dp, animate: Boolean = false) {
+    Figure3d(id, Modifier.size(size).clip(RoundedCornerShape(size / 3.5f)), animate)
+}
+
+/** Strekfiguren i en flis, for øvelser uten 3D-figur. */
+@Composable
+private fun FigureTile(type: IllustrationType, size: Dp = 48.dp, animate: Boolean = false) {
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size / 3.5f)).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
