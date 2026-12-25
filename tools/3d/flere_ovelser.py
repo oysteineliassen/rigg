@@ -53,6 +53,24 @@ def on_ball(side, ball, d):
     return ball - d.normalized() * (REST[f"toe3-1.{side}"][0] - REST[f"foot.{side}"][0]).length
 
 
+def roll(side, ball, deg):
+    """Foten ruller [deg] grader opp på fotballen, som er i [ball]. Gir ankelen og retningen på foten.
+    0 grader er foten flatt i gulvet, så overgangen fra å stå flatt er helt jevn."""
+    q = Quaternion(X, math.radians(deg))
+    return ball + q @ (REST[f"foot.{side}"][0] - REST[f"toe3-1.{side}"][0]), q @ FOOT[side]
+
+
+def flat_hand_part(side, z, k):
+    """Fingrene mellom det de er nå (k = 0) og flatt mot underlaget i høyden [z] (k = 1)."""
+    names = [f"finger{f}-{j}.{side}" for f in (1, 2, 3, 4, 5) for j in (1, 2, 3)]
+    loose = {n: PB[n].matrix_basis.to_quaternion() for n in names}
+    flat_hand(side, z)
+    flat = {n: PB[n].matrix_basis.to_quaternion() for n in names}
+    for n in names:
+        PB[n].matrix_basis = loose[n].slerp(flat[n], k).to_matrix().to_4x4()
+    upd()
+
+
 def tiptoe(side, x, y, floor, lift, hint=Vector((0, -1, 0))):
     """Står på fotballen i (x, y) med hælen løftet [lift] (0..1)."""
     d = FOOT[side].lerp(Vector((0, -0.45, -0.89)), lift).normalized()
@@ -771,8 +789,7 @@ def squat(e, depth=0.47, w=0.02, tilt=36, back=0.17, knees=0.32, rise=0.0):
 def ex_jump_squat(s):
     # Fra bunnen av knebøyet og opp i lufta. Bakken forlates med strake bein, på tærne.
     off, peak = 0.40, 0.25                           # når han letter, og hvor høyt
-    point = V3(0, -0.38, -0.92).normalized()
-    up = heel_up("L", point) - 0.012
+    up = roll("L", REST["toe3-1.L"][0], 42)[0].z - REST["foot.L"][0].z - 0.012
     k = 2 * peak / (1 - off)                         # farten når han letter
     if s < off:
         u = s / off
@@ -784,9 +801,7 @@ def ex_jump_squat(s):
     lean(36 * e, spread=(0.8, 0.15, 0.05), head=0.75)
     push, h = ease(ramp(s, 0.14, off)), max(0.0, z - up) if s > off else 0.0
     for side, sx in SIDES:
-        d = FOOT[side].lerp(point, push).normalized()
-        ball = REST[f"toe3-1.{side}"][0]
-        ankle = on_ball(side, V3(ball.x + 0.02 * sx, ball.y, FEET_Z + 0.03), d) + Z * h if push > 0 else ankle_rest(side) + X * 0.02 * sx
+        ankle, d = roll(side, REST[f"toe3-1.{side}"][0] + V3(0.02 * sx, 0, h), 42 * push)
         swing_leg(side, ankle, V3(0.32 * sx * e, -1, 0), foot_dir=d)
         if s <= off and push > 0:
             toes_flat(side, min(1, push * 4))
@@ -1151,8 +1166,8 @@ def ex_bird_dog(s):
     k = ease(ramp(s, 0.0, 0.35))
     f = V3(-0.04, -1, -0.05).lerp(V3(0, -1, 0.02), e) + Z * -0.35 * math.sin(math.pi * k)
     free_arm("L", 1, soft(shl, w, (a1 + a2) * 1.03), V3(0.5, 1 - e, -0.4 * e), f, V3(0, -0.05, -1).lerp(V3(-1, 0, 0), ease(ramp(s, 0.35, 1.0))), curl=5 * k, girdle=0.7 * e)
-    if s < 0.004:
-        flat_hand("L", FEET_Z)
+    if s < 0.2:
+        flat_hand_part("L", PB["wrist.L"].head.z - 0.034, 1 - ease(s / 0.2))
     return no_grip()
 
 
@@ -1266,15 +1281,13 @@ def ex_suitcase_carry(s):
             heel = 1 - ease(ramp(k, 0.0, 0.75))
         lift = 0.0 if u < 0.62 else 0.055 * math.sin(math.pi * (u - 0.62) / 0.38)
         if heel > 0:
-            d = FOOT[side].lerp(V3(0, -0.50, -0.87), 0.85 * heel).normalized()
-            b = V3(r.x - 0.045 * sx, r.y + y + ball.y, FEET_Z + 0.03 + lift)
-            ankle = on_ball(side, b, d)
+            ankle, d = roll(side, REST[f"toe3-1.{side}"][0] + V3(-0.045 * sx, y, lift), 34 * heel)
         else:
             d = FOOT[side].lerp(V3(0, -0.93, 0.30), toe_up).normalized()
             ankle = V3(r.x - 0.045 * sx, r.y + y, r.z + lift - 0.012 * toe_up)
         swing_leg(side, ankle, FWD, foot_dir=d)
-        if heel > 0 and u < 0.62:
-            toes_flat(side)
+        if heel > 0:
+            toes_flat(side, min(1, heel * 5) * (1 if u < 0.62 else ease(1 - ramp(u, 0.62, 0.74))))
     l1, l2, hand = arm_lengths("L")
     at = grip("L", 1, shoulder("L") + V3(0.115, 0.0, -(l1 + l2 + hand * 0.5) * 0.965), HANDLE_R, V3(-1, 0, 0), DOWN, V3(0, 1, 0))
     DB[0].place(at, Y)
