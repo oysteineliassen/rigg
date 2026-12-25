@@ -927,7 +927,7 @@ private fun PlanScreen(vm: AppViewModel, goToSetup: () -> Unit, requestNotificat
         )
     }
 
-    vm.logs.lastOrNull()?.takeIf { confirmUndo }?.let { last ->
+    lastLogged(vm.logs)?.takeIf { confirmUndo }?.let { last ->
         ConfirmDialog(
             title = tr("Remove the last log?", "Fjerne siste logging?"),
             text = tr(
@@ -1257,8 +1257,9 @@ private fun DayCard(vm: AppViewModel, day: WorkoutDay, requestNotificationPermis
         LogSessionDialog(
             day = day,
             logs = vm.logs,
+            clockDate = vm.sessionTimer?.takeIf { it.dayTitle == day.title }?.let { java.time.Instant.ofEpochMilli(it.startedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate() },
             onDismiss = { showLogDialog = false },
-            onSave = { results -> vm.logSession(day.title, results); showLogDialog = false },
+            onSave = { results, date, minutes -> vm.logSession(day.title, results, date = date, minutes = minutes); showLogDialog = false },
         )
     }
 
@@ -1370,9 +1371,16 @@ private fun EditExerciseDialog(pe: PlannedExercise, onDismiss: () -> Unit, onSav
 private fun LogSessionDialog(
     day: WorkoutDay,
     logs: List<SessionLog>,
+    /** Dagen øktklokka ble startet, når den går for denne økta: da gir den varigheten, med mindre en annen dag velges. */
+    clockDate: LocalDate?,
     onDismiss: () -> Unit,
-    onSave: (List<ExerciseResult>) -> Unit,
+    /** Datoen er null når økta er gjort i dag, eller er den som pågår. */
+    onSave: (List<ExerciseResult>, LocalDate?, Int) -> Unit,
 ) {
+    val now = remember { clockDate ?: LocalDate.now() }
+    var date by remember { mutableStateOf(now) }
+    var minutes by remember { mutableStateOf("") }
+    val useClock = clockDate != null && date == now
     // For hver øvelse og hvert sett: en tekstfelt-tilstand for reps og ett for vekt,
     // forhåndsutfylt med forrige logg (eller toppen av måltallet) så man slipper å taste alt på nytt.
     val state = remember {
@@ -1382,8 +1390,7 @@ private fun LogSessionDialog(
             val defaultReps = parseRepRange(pe.reps)?.last ?: 10
             val setsState = List(pe.sets) { i ->
                 val lastSet = last?.sets?.getOrNull(i)
-                mutableStateOf((lastSet?.reps ?: defaultReps).toString()) to
-                    mutableStateOf(lastSet?.weightKg?.let { formatWeight(it) } ?: "")
+                lastSet?.fields() ?: SetFields(defaultReps.toString(), "")
             }
             pe.exerciseId to ((ex?.isWeighted() == true) to setsState)
         }
@@ -1404,6 +1411,7 @@ private fun LogSessionDialog(
                     SectionLabel(tr("Log workout", "Logg økt"))
                     Text(day.title, style = MaterialTheme.typography.headlineSmall)
                 }
+                LogWhen(date, { date = it }, if (useClock) null else minutes, { minutes = it })
                 day.exercises.forEach { pe ->
                     val ex = ExerciseLibrary.get(pe.exerciseId)
                     val (weighted, setsState) = state.getValue(pe.exerciseId)
@@ -1429,34 +1437,7 @@ private fun LogSessionDialog(
                                 )
                             }
                         }
-                        setsState.forEachIndexed { i, (repsState, weightState) ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(30.dp).clip(CircleShape).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
-                                    Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                                }
-                                OutlinedTextField(
-                                    value = repsState.value,
-                                    onValueChange = { repsState.value = it },
-                                    suffix = { Text(if (ex?.timed == true) tr("sec", "sek") else "reps", color = colors.onSurfaceVariant) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (weighted) {
-                                    Text("×", style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
-                                    OutlinedTextField(
-                                        value = weightState.value,
-                                        onValueChange = { weightState.value = it },
-                                        suffix = { Text("kg", color = colors.onSurfaceVariant) },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
+                        setsState.forEachIndexed { i, fields -> SetFieldsRow(i + 1, fields, ex?.timed == true, weighted) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1472,19 +1453,20 @@ private fun LogSessionDialog(
     if (showConfirm) {
         ConfirmDialog(
             title = tr("Log the workout?", "Logge økta?"),
-            text = tr("This saves the results for “${day.title}” and stops the workout clock.", "Dette lagrer resultatene for «${day.title}» og avslutter øktklokka."),
+            text = when {
+                useClock -> tr("This saves the results for “${day.title}” and stops the workout clock.", "Dette lagrer resultatene for «${day.title}» og avslutter øktklokka.")
+                date == LocalDate.now() -> tr("This saves the results for “${day.title}”.", "Dette lagrer resultatene for «${day.title}».")
+                else -> tr("This saves the results for “${day.title}” on ${dayLabel(date)}.", "Dette lagrer resultatene for «${day.title}» på ${dayLabel(date).lowercase()}.")
+            },
             confirmLabel = tr("Log", "Loggfør"),
             onConfirm = {
                 // Tomme felt og 0 reps er sett som ikke ble gjort: de skal ikke telle som sett eller bli «forrige gang».
                 val results = day.exercises.mapNotNull { pe ->
                     val (_, setsState) = state.getValue(pe.exerciseId)
-                    val sets = setsState.mapNotNull { (repsState, weightState) ->
-                        val reps = repsState.value.trim().toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-                        SetResult(reps, weightKg = weightState.value.trim().replace(',', '.').toDoubleOrNull())
-                    }
+                    val sets = setsState.mapNotNull { it.result() }
                     if (sets.isEmpty()) null else ExerciseResult(pe.exerciseId, sets)
                 }
-                onSave(results)
+                onSave(results, date.takeIf { it != now }, parseMinutes(minutes))
             },
             onDismiss = { showConfirm = false },
         )

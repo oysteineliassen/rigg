@@ -38,9 +38,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for øvelsene som har fått dem. Resten bruker
- * strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0)
- * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder.
+ * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene. Oppvarmingen og delebildet
+ * bruker strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0)
+ * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
  */
 object Figures3d {
     /** Mappene med bilder. */
@@ -48,11 +48,32 @@ object Figures3d {
         "goblet_squat", "db_shoulder_press", "db_curl", "rdl_db", "db_lunge", "db_lateral_raise",
         "bb_bench", "db_bench", "bb_row", "db_row", "bb_deadlift", "bb_squat", "kb_swing",
         "bulgarian", "db_bulgarian", "hip_thrust_db", "kb_press", "kb_deadlift", "db_front_squat", "db_rear_fly",
+        "pushup", "air_squat", "reverse_lunge", "glute_bridge", "plank", "side_plank", "pullup", "dips_chair",
+        "pushup_incline", "pushup_decline", "pushup_diamond", "pushup_archer", "pushup_band", "db_floor_press",
+        "db_floor_press_1arm", "pike_pushup", "band_press", "band_lateral_raise", "db_triceps_ext",
+        "band_triceps_pushdown", "chinup", "pullup_band_assist", "negative_pullup", "dead_hang", "db_row_bent",
+        "kb_row", "band_row", "band_pulldown", "band_face_pull", "trx_row", "table_row", "band_curl", "superman",
+        "jump_squat", "box_jump", "pistol_box", "band_squat", "wall_sit", "step_up", "walking_lunge",
+        "lateral_lunge", "glute_bridge_1leg", "rdl_1leg_db", "band_pullthrough", "good_morning_band",
+        "hamstring_slide", "calf_raise", "calf_raise_db", "dead_bug", "bird_dog", "hollow_hold", "leg_raise",
+        "hanging_knee_raise", "hanging_leg_raise", "pallof_press", "russian_twist_db", "suitcase_carry",
+        "ab_wheel_alt", "jump_rope", "burpee", "mountain_climber", "high_knees", "thruster_db",
     )
 
     /** Øvelser med samme bevegelse og samme muskler som en annen, og som derfor bruker bildene dens. */
-    internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing")
+    internal val SAME_AS = mapOf("kb_swing_cardio" to "kb_swing", "tempo_squat" to "air_squat")
     const val FRAMES = 49
+
+    /** Bevegelser som går rundt i ett (gange, hoppetau): etter siste ramme kommer den første, i stedet for å spille baklengs. */
+    internal val LOOPS = setOf("suitcase_carry", "jump_rope")
+
+    /** Millisekunder fram og tilbake (eller én runde i [LOOPS]). De raske øvelsene i sitt eget tempo, resten rolig. */
+    private val CYCLE_MS = mapOf(
+        "jump_rope" to 800, "suitcase_carry" to 1300, "high_knees" to 1000, "mountain_climber" to 1200,
+        "jump_squat" to 1900, "box_jump" to 2800, "burpee" to 3600, "negative_pullup" to 4500,
+    )
+
+    fun cycleMs(folder: String) = CYCLE_MS[folder] ?: 3000
 
     /** Bakgrunnen bildene er rendret på (samme som figurflisene i mørkt tema). */
     val background = Color(0xFF262523)
@@ -61,9 +82,6 @@ object Figures3d {
 
     fun folder(exerciseId: String) = SAME_AS[exerciseId] ?: exerciseId
 }
-
-/** Én repetisjon i millisekunder (litt roligere enn strekfigurene, siden figuren er mer detaljert). */
-private const val REP_MS_3D = 3000
 
 /** Bildene i full størrelse (px). */
 private const val SOURCE_PX = 560
@@ -97,6 +115,7 @@ private fun loadFrame(context: Context, id: String, frame: Int, sample: Int): Im
 fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val folder = Figures3d.folder(exerciseId)
+    val loop = folder in Figures3d.LOOPS
     BoxWithConstraints(modifier.background(Figures3d.background)) {
         val px = if (constraints.maxWidth == Constraints.Infinity) SOURCE_PX else constraints.maxWidth
         var sample = 1
@@ -118,15 +137,15 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
         val pos: State<Float> = if (animate && frames.size > 1) {
             rememberInfiniteTransition(label = "figur3d").animateFloat(
                 initialValue = 0f,
-                targetValue = 2f * (frames.size - 1), // fram og tilbake
-                animationSpec = infiniteRepeatable(tween(REP_MS_3D, easing = LinearEasing), RepeatMode.Restart),
+                targetValue = cycleSteps(frames.size, loop).toFloat(),
+                animationSpec = infiniteRepeatable(tween(Figures3d.cycleMs(folder), easing = LinearEasing), RepeatMode.Restart),
                 label = "ramme",
             )
         } else {
             remember { mutableFloatStateOf(0f) }
         }
         // Skjermen oppdateres 60-120 ganger i sekundet, bildene 32. Tegn bare når det er et nytt bilde (sparer strøm).
-        val index by remember(frames, pos) { derivedStateOf { frameAt(pos.value.toInt(), frames.size) } }
+        val index by remember(frames, pos) { derivedStateOf { frameAt(pos.value.toInt(), frames.size, loop) } }
         // Ingen overtoning mellom rammene: det ga dobbeltbilder når figuren beveger seg raskt. Mange rammer gir flyten.
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
             drawFrame(frames[index])
@@ -134,9 +153,13 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
     }
 }
 
-/** Rammen som vises på steg [step] når [count] rammer spilles fram og tilbake: 0, 1, .., siste, .., 1, 0, 1 .. */
-internal fun frameAt(step: Int, count: Int): Int {
+/** Antall steg før bevegelsen er tilbake der den begynte. */
+internal fun cycleSteps(count: Int, loop: Boolean) = if (loop) count else 2 * (count - 1)
+
+/** Rammen som vises på steg [step] når [count] rammer spilles fram og tilbake (0, 1, .., siste, .., 1, 0, 1 ..) eller i [loop]. */
+internal fun frameAt(step: Int, count: Int, loop: Boolean = false): Int {
     if (count < 2) return 0
+    if (loop) return step % count
     val last = count - 1
     val s = step % (2 * last)
     return if (s <= last) s else 2 * last - s

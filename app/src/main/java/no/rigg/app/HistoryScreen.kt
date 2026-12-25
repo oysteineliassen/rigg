@@ -69,7 +69,7 @@ fun HistoryScreen(vm: AppViewModel, startWith: SessionLog? = null, week: LocalDa
                 if (startWith != null) onDismiss() else selectedKey = null
             }
             BackHandler { back() }
-            SessionDetail(vm, selected, onBack = { back() }, onDeleted = { back() })
+            SessionDetail(vm, selected, onBack = { back() }, onDeleted = { back() }, onEdited = { selectedKey = vm.logKey(it) })
         } else {
             BackHandler(onBack = onDismiss)
             HistoryList(vm, weekFilter, onShowAll = { weekFilter = null }, onBack = onDismiss, onOpen = { selectedKey = vm.logKey(it) })
@@ -78,13 +78,14 @@ fun HistoryScreen(vm: AppViewModel, startWith: SessionLog? = null, week: LocalDa
 }
 
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit) {
+private fun TopBar(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
             // Pil tilbake: «ned»-pila rotert.
             Icon(RiggIcons.ChevronDown, contentDescription = tr("Back", "Tilbake"), modifier = Modifier.rotate(90f))
         }
-        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        action()
     }
 }
 
@@ -205,18 +206,21 @@ private fun HistoryRow(log: SessionLog, date: LocalDate?, onClick: () -> Unit) {
 // ---------------------------------------------------------------- ÉN ØKT
 
 @Composable
-private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit, onDeleted: () -> Unit) {
+private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit, onDeleted: () -> Unit, onEdited: (SessionLog) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val load = remember(log) { muscleLoad(log) }
     val volume = sessionVolumeKg(log)
     val sets = log.results.sumOf { it.sets.size }
     var confirmDelete by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<Exercise?>(null) }
     infoFor?.let { ExerciseInfoDialog(it, onDismiss = { infoFor = null }) }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar(log.dayTitle, onBack)
+        TopBar(log.dayTitle, onBack) {
+            TextButton(onClick = { editing = true }) { Text(tr("Edit", "Endre")) }
+        }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -308,6 +312,15 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { confirmDelete = true }) { Text(tr("Delete", "Slett"), color = colors.error) }
+        }
+    }
+
+    if (editing) {
+        EditLogDialog(log, onDismiss = { editing = false }) { date, minutes, results ->
+            vm.editLog(log, date, minutes, results)?.let {
+                editing = false
+                onEdited(it)
+            }
         }
     }
 

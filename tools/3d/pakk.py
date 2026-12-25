@@ -8,7 +8,20 @@ from PIL import Image, ImageChops, ImageDraw
 SRC, DST = sys.argv[1], sys.argv[2]
 SIZE = 560  # 49 rammer i full størrelse må få plass i minnet (SOURCE_PX i Figure3d.kt)
 BG = (38, 37, 35, 255)  # surfaceVariant i mørkt tema (0xFF262523), så figuren glir inn i flisene
+# Holdøvelser: figuren rører seg nesten ikke, så støy og komprimering ses som flimmer. Nabobildene jevnes ut, og
+# bildene komprimeres mindre.
+HOLD = {"plank", "side_plank", "dead_hang", "wall_sit", "hollow_hold"}
 
+
+def steady(ims, reach=5):
+    """Veid snitt av hvert bilde og naboene. Rekka speiles i endene, slik appen spiller den fram og tilbake."""
+    import numpy as np
+    a, last = [np.asarray(im, np.float32) for im in ims], len(ims) - 1
+    w = np.hanning(2 * reach + 3)[1:-1]
+    w /= w.sum()
+    at = lambda k: abs(k) if k <= last else 2 * last - k
+    return [Image.fromarray(sum(w[j + reach] * a[at(k + j)] for j in range(-reach, reach + 1)).round().clip(0, 255).astype("uint8"))
+            for k in range(len(a))]
 
 
 def clean(im):
@@ -41,12 +54,16 @@ for i in range(f + 1):
     d.rectangle((i, i, side - 1 - i, side - 1 - i), fill=round(255 * (i / f) ** 2 * (3 - 2 * i / f)))
 for old in glob.glob(os.path.join(DST, "*.webp")):
     os.remove(old)
-for i, im in enumerate(frames):
+done = []
+for im in frames:
     bg = Image.new("RGBA", (side, side), BG)
     im = im.crop(crop)
     a = im.getchannel("A")
     # Bare skyggen (halvgjennomsiktig), ikke figuren.
     im.putalpha(Image.composite(a, ImageChops.multiply(a, fade), a.point(lambda v: 255 if v > 250 else 0)))
     bg.alpha_composite(im)
-    bg.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS).save(os.path.join(DST, f"{i:02d}.webp"), quality=86, method=6)
+    done.append(bg.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS))
+hold = os.path.basename(os.path.normpath(DST)) in HOLD
+for i, im in enumerate(steady(done) if hold else done):
+    im.save(os.path.join(DST, f"{i:02d}.webp"), quality=95 if hold else 86, method=6)
 print(len(frames), "rammer ->", DST)

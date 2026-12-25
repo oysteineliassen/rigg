@@ -10,6 +10,20 @@ class Figure3dTest {
     fun framesPlayBackAndForth() {
         assertEquals(listOf(0, 1, 2, 3, 2, 1, 0, 1), (0..7).map { frameAt(it, 4) })
         assertEquals(0, frameAt(5, 1))
+        assertEquals(0, frameAt(cycleSteps(4, loop = false), 4))
+    }
+
+    /** Gange og hoppetau går rundt, og bruker alle bildene én gang per runde. */
+    @Test
+    fun loopsStartOver() {
+        assertEquals(listOf(0, 1, 2, 3, 0, 1), (0..5).map { frameAt(it, 4, loop = true) })
+        assertEquals(4, cycleSteps(4, loop = true))
+        assertTrue(Figures3d.FIGURES.containsAll(Figures3d.LOOPS))
+    }
+
+    @Test
+    fun everyExerciseHasAFigure() {
+        assertEquals(emptyList<String>(), ExerciseLibrary.all.map { it.id }.filterNot(Figures3d::has))
     }
 
     /** Alle øvelsene med 3D-figur har alle bildene (mangler ett, hopper animasjonen). */
