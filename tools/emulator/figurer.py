@@ -7,7 +7,7 @@ import re, time
 from telefon import PKG, sh, shot, start, tap
 
 # Noen få om gangen: å bla fram til hver øvelse tar tid.
-NAMES = ("Omvendt roing under bord", "Bokshopp", "Burpees", "Hoppetau")
+NAMES = ("Diamant-armhevinger", "Hoppknebøy", "Bæreøvelse med én manual", "Mountain climbers")
 
 sh(f"am force-stop {PKG}")
 start()
