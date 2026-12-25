@@ -2,7 +2,7 @@
 
 Bruk: python3 tools/emulator/oppvarming.py <apk>   (krever en kjørende emulator; skjermbilder havner i skjerm/)
 """
-import json, time
+import json, struct, time
 
 from telefon import APK, PKG, adb, find, require, seed_prefs, sh, shot, start, tap
 
@@ -20,7 +20,26 @@ def workout(equipment, exercises):
     start()
     tap(r"^Program\|")
     require(tap(r"^Start økt\|", scroll=6), "starter økta")
-    require(find(r"^Start oppvarming\|") is not None or tap(r"^Start oppvarming\|", scroll=4), "oppvarmingen vises")
+    require(find(r"^Oppvarming · ca") is not None, "oppvarmingen vises")
+
+
+def figure():
+    """Midten av dialogen, der figuren er, som rader med piksler."""
+    raw = adb("exec-out", "screencap", binary=True)
+    w, h = struct.unpack("<II", raw[:8])
+    start = len(raw) - w * h * 4
+    return [raw[start + (y * w + int(w * .35)) * 4:start + (y * w + int(w * .65)) * 4] for y in range(int(h * .32), int(h * .50), 4)]
+
+
+def moves():
+    """Sekunder til figuren har rørt seg, eller None hvis den står stille. (Emulatoren er mye tregere enn en telefon.)"""
+    t, first = time.time(), figure()
+    for _ in range(12):
+        time.sleep(.35)
+        now = figure()
+        if sum(a != b for a, b in zip(first, now)) > len(first) * .25:
+            return round(time.time() - t, 1)
+    return None
 
 
 # Uten strikk: skulderbladene klemmes sammen uten utstyr.
@@ -34,7 +53,8 @@ shot("8-start")
 for i, name in enumerate(("Jumping jacks", "Hoftebøy", "Beinsving", "Armsirkler", "Strikk trukket", "Katt og ku")):
     require(tap(rf"^{name}[^|]*\|", scroll=3), f"åpner «{name}»")
     shot(f"8-{i}-{name.split()[0]}-a")
-    time.sleep(.7)
+    after = moves()
+    require(after is not None, f"figuren beveger seg (sett etter {after} s)")
     shot(f"8-{i}-{name.split()[0]}-b")
     sh("input keyevent BACK")
     time.sleep(1)
