@@ -82,4 +82,11 @@ shot("9-muskler")
 sh("input swipe 500 1500 500 900 500")
 time.sleep(1)
 shot("9-muskler-2")
+for _ in range(3):
+    sh("input swipe 500 700 500 1700 200")
+time.sleep(1)
+week = (datetime.date.today() - datetime.timedelta(days=9)).isocalendar()[1]
+require(tap(rf"^{week}\|") and find(rf"^Uke {week}\|") is not None, "trykk på en søyle åpner uka")
+require(find(r"^Muskler som ble trent\|") is not None and find(r"^Minst trent: ") is not None, "uka har sin egen muskeloversikt")
+shot("9-uke")
 print("Rekordene er i orden")

@@ -260,7 +260,7 @@ fun MuscleSummaryCard(title: String, logs: List<SessionLog>, modifier: Modifier 
         Text(
             tr(
                 "Each set counts in full for the main muscle and in part for the ones that help.",
-                "Hvert sett teller helt for hovedmusklen og delvis for musklene som hjelper til.",
+                "Hvert sett teller helt for hovedmuskelen og delvis for musklene som hjelper til.",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
