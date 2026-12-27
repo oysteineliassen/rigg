@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -895,11 +896,12 @@ private fun WorkTimer(
 private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout) {
     val colors = MaterialTheme.colorScheme
     val setsDone = state.done.size
+    var note by rememberSaveable { mutableStateOf(state.note) }
     val records = remember(state.done, vm.logs) {
         if (day.hiit != null) emptyMap() else RecordBook(vm.logs).recordsIn(guidedResults(state.done))
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -939,6 +941,10 @@ private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout)
                         ?.let { RecordLine(tr("Record: ", "Rekord: ") + recordText(it), Modifier.padding(top = 2.dp)) }
                 }
             }
+        }
+        NoteField(note) {
+            note = it
+            vm.updateGuided(state.copy(note = it)) // lagres underveis, så den ikke går tapt om appen lukkes
         }
         Spacer(Modifier.height(8.dp))
         BigButton(tr("Save workout", "Lagre økta"), onClick = { vm.finishGuided(day) }, icon = RiggIcons.Check)

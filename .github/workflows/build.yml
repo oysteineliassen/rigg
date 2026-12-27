@@ -87,6 +87,16 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Prøvene er uavhengige av hverandre, og går samtidig på hver sin emulator.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { navn: data, skjerm: vanlig, prover: backup logg figurer }
+          - { navn: oppvarming, skjerm: vanlig, prover: oppvarming }
+          - { navn: rekorder, skjerm: vanlig, prover: rekorder }
+          - { navn: liten, skjerm: liten, prover: rekorder }
+    name: emulator (${{ matrix.navn }})
     steps:
       - uses: actions/checkout@v4
 
@@ -100,7 +110,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Prøv appen (backup, loggen, figurene, oppvarmingen og rekordene)
+      - name: Prøv appen
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -108,12 +118,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: false
-          script: |
-            python3 tools/emulator/backup.py rigg-${{ github.run_number }}.apk
-            python3 tools/emulator/logg.py rigg-${{ github.run_number }}.apk
-            python3 tools/emulator/figurer.py rigg-${{ github.run_number }}.apk
-            python3 tools/emulator/oppvarming.py rigg-${{ github.run_number }}.apk
-            python3 tools/emulator/rekorder.py rigg-${{ github.run_number }}.apk
+          script: bash tools/emulator/kjor.sh rigg-${{ github.run_number }}.apk ${{ matrix.skjerm }} ${{ matrix.prover }}
 
       # Små kopier i loggen, så de kan ses uten å laste ned noe.
       - uses: actions/setup-python@v5
@@ -140,7 +145,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: skjermbilder
+          name: skjermbilder-${{ matrix.navn }}
           path: skjerm/
           retention-days: 3
 

@@ -113,7 +113,7 @@ object WorkoutShareImage {
     private const val ACCENT_TEXT = 0xFFE8804F.toInt()
     private const val LINE = 0xFF2E2D2A.toInt()
 
-    fun render(context: Context, log: SessionLog): Bitmap {
+    fun render(context: Context, log: SessionLog, records: Map<String, PersonalRecord>): Bitmap {
         val rows = log.results.filter { it.sets.isNotEmpty() }
         // Få øvelser: større figurer, så de fyller bildet. Mange: bildet blir høyere.
         val row = ((MIN_H - HEADER - FOOTER) / max(1, rows.size)).coerceIn(156f, 230f)
@@ -170,6 +170,7 @@ object WorkoutShareImage {
         // Øvelsene, med figur.
         val namePaint = paint(semibold, 40f, TEXT)
         val setsPaint = paint(regular, 32f, MUTED)
+        val recordPaint = paint(semibold, 28f, ACCENT_TEXT)
         val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TILE_BG }
         var y = HEADER
         rows.forEach { r ->
@@ -178,8 +179,12 @@ object WorkoutShareImage {
             c.drawRoundRect(tile, 34f, 34f, stillFigure(context, r.exerciseId, tileSize.toInt())?.let { figurePaint(it, tile) } ?: tilePaint)
             val textX = tile.right + 36f
             val textW = W - PAD - textX
-            c.drawText(fit(ex?.name ?: r.exerciseId, namePaint, textW), textX, tile.centerY() - 8f, namePaint)
-            c.drawText(fit(setsSummary(r.sets, log.hiit || ex?.timed == true), setsPaint, textW), textX, tile.centerY() + 38f, setsPaint)
+            // Med en rekord blir det tre linjer, så de to første flyttes opp.
+            val record = records[r.exerciseId]
+            val mid = tile.centerY() - if (record != null) 20f else 0f
+            c.drawText(fit(ex?.name ?: r.exerciseId, namePaint, textW), textX, mid - 8f, namePaint)
+            c.drawText(fit(setsSummary(r.sets, log.hiit || ex?.timed == true), setsPaint, textW), textX, mid + 38f, setsPaint)
+            if (record != null) c.drawText(fit(tr("New record: ", "Ny rekord: ") + recordText(record), recordPaint, textW), textX, mid + 78f, recordPaint)
             y += row
         }
 
@@ -252,8 +257,9 @@ object WorkoutShareImage {
 fun WorkoutShareDialog(log: SessionLog, vm: AppViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val key = vm.logKey(log)
+    val records = remember(key, vm.logs) { recordsPerLog(vm.logs).entries.find { vm.logKey(it.key) == key }?.value.orEmpty() }
     // Tegnes på nytt når pulsen kommer.
-    val bitmap = remember(key, log.avgHr) { WorkoutShareImage.render(context, log) }
+    val bitmap = remember(key, log.avgHr, records) { WorkoutShareImage.render(context, log, records) }
     var saved by remember(key) { mutableStateOf<Boolean?>(null) }
     var imageAdded by remember(key) { mutableStateOf(false) }
     // «Last opp igjen»: sjekker først Strava, så spør vi med svaret (finnes fortsatt / slettet / ukjent).

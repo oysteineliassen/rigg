@@ -120,6 +120,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             endedAtMs = end,
             hiit = day.hiit != null,
             loggedAtMs = System.currentTimeMillis(),
+            note = g.note.trim(),
         )
         logs = insertLog(logs, log)
         store.saveLogs(logs)
@@ -190,6 +191,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         hiit: Boolean = false,
         date: LocalDate? = null,
         minutes: Int = 0,
+        note: String = "",
     ) {
         // Bruker øktklokka hvis den kjører for denne dagen, ellers det som er fylt inn (0 = ukjent varighet).
         val running = sessionTimer?.takeIf { date == null && it.dayTitle == dayTitle }
@@ -202,6 +204,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             endedAtMs = if (running != null) end else 0,
             hiit = hiit,
             loggedAtMs = System.currentTimeMillis(),
+            note = note.trim(),
         )
         val updated = insertLog(logs, log)
         logs = updated
@@ -415,7 +418,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val results = guidedResults(g.done)
         stopRestTimer()
         stopWork()
-        logSession(day.title, results, hiit = day.hiit != null)
+        logSession(day.title, results, hiit = day.hiit != null, note = g.note)
     }
 
     /** Avbryter økta uten å logge noe. */
@@ -439,7 +442,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Retter en loggført økt. Gir den rettede loggen (nøkkelen fra [logKey] er da en annen), eller null hvis den ikke kan endres nå. */
-    fun editLog(log: SessionLog, date: LocalDate, durationMin: Int, results: List<ExerciseResult>): SessionLog? {
+    fun editLog(log: SessionLog, date: LocalDate, durationMin: Int, results: List<ExerciseResult>, note: String): SessionLog? {
         val key = logKey(log)
         val idx = logs.indexOfFirst { logKey(it) == key }
         if (idx == -1) return null
@@ -448,7 +451,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         val old = logs[idx]
-        val updated = old.edited(date, durationMin, results)
+        val updated = old.edited(date, durationMin, results, newNote = note)
         if (updated == old) return old
         val rest = logs.toMutableList().also { it.removeAt(idx) }
         logs = if (updated.date == old.date) rest.also { it.add(idx, updated) } else insertLog(rest, updated)

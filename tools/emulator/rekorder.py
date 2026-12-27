@@ -56,14 +56,23 @@ shot("9-supersett")
 require(tap(r"^Hopp over hvilen\|") and done() and done(), "siste runde")
 require(find(r"^3 nye rekorder\|") is not None, "oppsummeringen teller rekordene")
 shot("9-oppsummering")
+require(tap(r"^Notat \(valgfritt\)\|", scroll=3), "åpner notatet")
+sh("input text Vond%sskulder")
+time.sleep(1)
+shot("9-notat")
+if "mInputShown=true" in sh("dumpsys input_method", check=False):
+    sh("input keyevent BACK")  # lukker bare tastaturet
+    time.sleep(1)
 require(tap(r"^Lagre økta\|", scroll=4) and find(r"^Del økta\|") is not None, "lagrer, og får delebildet")
 shot("9-delebilde")
 require(tap(r"^Lukk\|", scroll=2), "lukker delebildet")
 
 require(tap(r"^All historikk\|", scroll=12), "åpner historikken")
 require(find(r"^3 nye rekorder\|") is not None, "rekordene vises i lista")
+require(find(r"^Vond skulder\|") is not None, "notatet vises i lista")
 shot("9-historikk")
 require(tap(r"^3 nye rekorder\|"), "åpner økta")
+require(find(r"^Vond skulder\|") is not None, "notatet står på økta")
 for _ in range(3):
     sh("input swipe 500 1500 500 700 300")
 time.sleep(1)
