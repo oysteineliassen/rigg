@@ -4,7 +4,7 @@ Bruk: python3 tools/emulator/oppvarming.py <apk>   (krever en kjørende emulator
 """
 import json, struct, time
 
-from telefon import APK, PKG, adb, find, require, seed_prefs, sh, shot, start, tap
+from telefon import APK, PKG, adb, require, see, seed_prefs, sh, shot, start, tap
 
 
 def workout(equipment, exercises):
@@ -20,7 +20,7 @@ def workout(equipment, exercises):
     start()
     tap(r"^Program\|")
     require(tap(r"^Start økt\|", scroll=6), "starter økta")
-    require(find(r"^Oppvarming · ca") is not None, "oppvarmingen vises")
+    require(see(r"^Oppvarming · ca") is not None, "oppvarmingen vises")
 
 
 def figure():

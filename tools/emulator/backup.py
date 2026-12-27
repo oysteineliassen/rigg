@@ -7,7 +7,7 @@ Bruk: python3 tools/emulator/backup.py <apk>   (krever en kjørende emulator; sk
 """
 import json, time
 
-from telefon import APK, PKG, adb, find, prefs, require, seed_prefs, sh, shot, start, tap
+from telefon import APK, PKG, adb, prefs, require, see, seed_prefs, sh, shot, start, tap
 
 SECRETS = ("HEMMELIG-NOKKEL", "HEMMELIG-STRAVA")
 seed = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
@@ -28,7 +28,7 @@ shot("1-filvelger")
 require(tap(r"^(save|lagre)\|"), "velger hvor fila skal ligge")
 time.sleep(3)
 shot("2-valgt-fil")
-require(find("Sist oppdatert") is not None, "fila er oppdatert med en gang")
+require(see("Sist oppdatert") is not None, "fila er oppdatert med en gang")
 
 require(tap(r"^Oppsett\|") and tap(r"^Lag program\|", scroll=12), "lager et program i appen")
 shot("3-program")
