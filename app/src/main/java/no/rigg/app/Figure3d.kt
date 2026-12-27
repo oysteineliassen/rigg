@@ -38,9 +38,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene og oppvarmingen. Delebildet
- * bruker strekfigurene i Illustration.kt. Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0)
- * til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
+ * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene og oppvarmingen.
+ * Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0) til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
  */
 object Figures3d {
     /** Mappene med bilder. */
@@ -89,6 +88,13 @@ object Figures3d {
 /** Bildene i full størrelse (px). */
 private const val SOURCE_PX = 560
 
+/** Hvor mye bildene kan skaleres ned når de leses, og fortsatt være minst [px] brede. */
+private fun sampleFor(px: Int): Int {
+    var sample = 1
+    while (SOURCE_PX / (sample * 2) >= px.coerceAtLeast(1)) sample *= 2
+    return sample
+}
+
 // Dekodede rammer, nøkkel "øvelse/ramme/nedskalering". En animasjon i full størrelse er ca. 61 MB.
 private val cache = object : LruCache<String, ImageBitmap>(80 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
@@ -111,6 +117,17 @@ private fun loadFrame(context: Context, id: String, frame: Int, sample: Int): Im
 }
 
 /**
+ * Stillbildet (ytterstillingen) til delebildet, minst [px] bredt om bildet er så stort. Delebildet tegnes uten
+ * grafikkortet og kan derfor ikke bruke HARDWARE-bildene fra [loadFrame].
+ */
+fun stillFigure(context: Context, exerciseId: String, px: Int): Bitmap? {
+    if (!Figures3d.has(exerciseId)) return null
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleFor(px) }
+    val path = "figur3d/${Figures3d.folder(exerciseId)}/%02d.webp".format(Figures3d.FRAMES - 1)
+    return runCatching { context.assets.open(path).use { BitmapFactory.decodeStream(it, null, opts) } }.getOrNull()
+}
+
+/**
  * 3D-figuren for [exerciseId], fyller hele [modifier]-flaten. Stillbildet viser ytterstillingen; med [animate]
  * spilles hele repetisjonen i loop. Rammene dekodes i bakgrunnen, nedskalert til størrelsen de vises i.
  */
@@ -121,8 +138,7 @@ fun Figure3d(exerciseId: String, modifier: Modifier = Modifier, animate: Boolean
     val loop = folder in Figures3d.LOOPS
     BoxWithConstraints(modifier.background(Figures3d.background)) {
         val px = if (constraints.maxWidth == Constraints.Infinity) SOURCE_PX else constraints.maxWidth
-        var sample = 1
-        while (SOURCE_PX / (sample * 2) >= px) sample *= 2
+        val sample = sampleFor(px)
         // Animasjonen starter i startstillingen; stillbildet (i lister) viser ytterstillingen.
         val first = if (animate) 0 else Figures3d.FRAMES - 1
         val frames by produceState<List<ImageBitmap>>(emptyList(), folder, animate, sample) {

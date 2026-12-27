@@ -670,6 +670,10 @@ private fun RestView(vm: AppViewModel, timer: RestTimer, steps: List<WorkStep>, 
     val lastEx = ExerciseLibrary.get(lastStep.pe.exerciseId)
     val lastDone = state.done.find { it.slot == lastStep.exerciseNo - 1 && it.setIndex == lastStep.setIndex }
     val upcoming = remember(steps, state.step) { stepsUntilRest(steps, state.step) }
+    // Rekordene siden forrige pause. I et supersett kan det være flere.
+    val records = remember(steps, state.step, state.done, vm.logs) {
+        if (hiit != null) emptyList() else recordsPerStep(steps, state.done, vm.logs).let { all -> stepsSinceRest(steps, state.step).mapNotNull(all::get) }
+    }
     // Med flere kommende øvelser blir ringen litt mindre, så alt får plass.
     val ringSize = if (upcoming.size > 1) 190.dp else 250.dp
 
@@ -677,29 +681,42 @@ private fun RestView(vm: AppViewModel, timer: RestTimer, steps: List<WorkStep>, 
         // Siste sett, med mulighet til å rette det.
         if (lastEx != null && lastDone != null) {
             val unit = if (hiit != null || lastEx.timed) tr(" s", " sek") else ""
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer)
-                    .padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (records.isEmpty()) colors.surfaceContainer else colors.primaryContainer),
             ) {
-                Icon(RiggIcons.Check, contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(16.dp))
-                Text(
-                    "${lastEx.name} · ${tr("set", "sett")} ${lastStep.setIndex + 1}: " +
-                        "${lastDone.reps}$unit" + (lastDone.weightKg?.let { " × ${formatWeight(it)} kg" } ?: ""),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // I HIIT starter neste øvelse når pausen er over, så der rettes ingenting underveis.
-                if (hiit == null) {
-                    TextButton(onClick = {
-                        vm.stopRestTimer()
-                        vm.updateGuided(state.copy(step = state.step - 1))
-                    }) { Text(tr("Edit", "Endre")) }
-                } else {
-                    Spacer(Modifier.height(48.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(RiggIcons.Check, contentDescription = null, tint = colors.tertiary, modifier = Modifier.size(16.dp))
+                    Text(
+                        "${lastEx.name} · ${tr("set", "sett")} ${lastStep.setIndex + 1}: " +
+                            "${lastDone.reps}$unit" + (lastDone.weightKg?.let { " × ${formatWeight(it)} kg" } ?: ""),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // I HIIT starter neste øvelse når pausen er over, så der rettes ingenting underveis.
+                    if (hiit == null) {
+                        TextButton(onClick = {
+                            vm.stopRestTimer()
+                            vm.updateGuided(state.copy(step = state.step - 1))
+                        }) { Text(tr("Edit", "Endre")) }
+                    } else {
+                        Spacer(Modifier.height(48.dp))
+                    }
+                }
+                records.forEach { rec ->
+                    val name = ExerciseLibrary.get(rec.exerciseId)?.name ?: rec.exerciseId
+                    RecordLine(
+                        // Settet over sier hvilken øvelse det gjelder, unntatt i et supersett.
+                        (if (rec.exerciseId == lastEx.id) tr("New record: ", "Ny rekord: ") else tr("New record, $name: ", "Ny rekord, $name: ")) + recordText(rec),
+                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        color = colors.onPrimaryContainer,
+                    )
                 }
             }
         }
@@ -805,10 +822,10 @@ private fun NextStepCard(vm: AppViewModel, next: WorkStep, state: GuidedWorkout,
 private fun PerSideHint(text: String) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(colors.tertiaryContainer)
+        Modifier.padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(colors.primaryContainer)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onTertiaryContainer)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onPrimaryContainer)
     }
 }
 
@@ -878,6 +895,9 @@ private fun WorkTimer(
 private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout) {
     val colors = MaterialTheme.colorScheme
     val setsDone = state.done.size
+    val records = remember(state.done, vm.logs) {
+        if (day.hiit != null) emptyMap() else RecordBook(vm.logs).recordsIn(guidedResults(state.done))
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -892,6 +912,7 @@ private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout)
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
+                if (records.isNotEmpty()) RecordLine(recordCountText(records.size), Modifier.padding(top = 4.dp))
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -914,6 +935,8 @@ private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout)
                 Column(Modifier.weight(1f)) {
                     Text(ex?.name ?: pe.exerciseId, style = MaterialTheme.typography.titleSmall)
                     Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    records[pe.exerciseId]?.takeIf { sets.isNotEmpty() }
+                        ?.let { RecordLine(tr("Record: ", "Rekord: ") + recordText(it), Modifier.padding(top = 2.dp)) }
                 }
             }
         }

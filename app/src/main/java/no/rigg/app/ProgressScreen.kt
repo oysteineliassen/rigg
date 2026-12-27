@@ -82,9 +82,16 @@ fun ProgressScreen(vm: AppViewModel) {
             WeeklyChart(sessionsPerWeek(vm.logs, today), goal = vm.profile.daysPerWeek) { back ->
                 vm.openHistory(week = weekStart(today).minusWeeks(back.toLong()))
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(2.dp))
         }
-        item { SectionLabel(tr("Exercises", "Øvelser")) }
+        // Sju dager bakover i stedet for kalenderuka, så oversikten ikke er tom hver mandag.
+        if (vm.logs.isNotEmpty()) item {
+            MuscleSummaryCard(tr("Muscles, last 7 days", "Muskler siste 7 dager"), logsLastDays(vm.logs, today, 7))
+        }
+        item {
+            Spacer(Modifier.height(10.dp))
+            SectionLabel(tr("Exercises", "Øvelser"))
+        }
 
         if (ids.isEmpty()) {
             item {

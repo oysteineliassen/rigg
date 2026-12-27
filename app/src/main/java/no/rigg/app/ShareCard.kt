@@ -5,8 +5,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Environment
@@ -48,15 +51,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
@@ -103,8 +100,9 @@ fun formatThousands(value: Long): String = String.format(Locale.US, "%,d", value
 object WorkoutShareImage {
     private const val W = 1080
     private const val PAD = 72f
-    private const val ROW = 156f
-    private const val TILE = 124f
+    private const val MIN_H = 1350
+    private const val HEADER = 520f
+    private const val FOOTER = 140f
 
     private const val BG = 0xFF151514.toInt()
     private const val CARD = 0xFF1F1E1C.toInt()
@@ -117,9 +115,10 @@ object WorkoutShareImage {
 
     fun render(context: Context, log: SessionLog): Bitmap {
         val rows = log.results.filter { it.sets.isNotEmpty() }
-        val headerH = 520f
-        val footerH = 140f
-        val height = max(1350, (headerH + rows.size * ROW + footerH).toInt())
+        // Få øvelser: større figurer, så de fyller bildet. Mange: bildet blir høyere.
+        val row = ((MIN_H - HEADER - FOOTER) / max(1, rows.size)).coerceIn(156f, 230f)
+        val tileSize = row - 32f
+        val height = max(MIN_H, (HEADER + rows.size * row + FOOTER).toInt())
         val bitmap = Bitmap.createBitmap(W, height, Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bitmap)
         c.drawColor(BG)
@@ -172,38 +171,32 @@ object WorkoutShareImage {
         val namePaint = paint(semibold, 40f, TEXT)
         val setsPaint = paint(regular, 32f, MUTED)
         val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TILE_BG }
-        val figures = mutableListOf<Pair<IllustrationType, RectF>>()
-        var y = headerH
+        var y = HEADER
         rows.forEach { r ->
             val ex = ExerciseLibrary.get(r.exerciseId)
-            val tile = RectF(PAD, y, PAD + TILE, y + TILE)
-            c.drawRoundRect(tile, 34f, 34f, tilePaint)
-            if (ex != null) {
-                val m = TILE * 0.1f
-                figures += illustrationFor(ex) to RectF(tile.left + m, tile.top + m, tile.right - m, tile.bottom - m)
-            }
-            val textX = PAD + TILE + 36f
+            val tile = RectF(PAD, y, PAD + tileSize, y + tileSize)
+            c.drawRoundRect(tile, 34f, 34f, stillFigure(context, r.exerciseId, tileSize.toInt())?.let { figurePaint(it, tile) } ?: tilePaint)
+            val textX = tile.right + 36f
             val textW = W - PAD - textX
-            c.drawText(fit(ex?.name ?: r.exerciseId, namePaint, textW), textX, y + 54f, namePaint)
-            c.drawText(fit(setsSummary(r.sets, log.hiit || ex?.timed == true), setsPaint, textW), textX, y + 100f, setsPaint)
-            y += ROW
+            c.drawText(fit(ex?.name ?: r.exerciseId, namePaint, textW), textX, tile.centerY() - 8f, namePaint)
+            c.drawText(fit(setsSummary(r.sets, log.hiit || ex?.timed == true), setsPaint, textW), textX, tile.centerY() + 38f, setsPaint)
+            y += row
         }
 
         // Bunn: en tynn strek i aksentfargen og avsender.
         val footY = height - PAD
         c.drawRoundRect(RectF(PAD, footY - 50f, PAD + 64f, footY - 42f), 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT })
         c.drawText(tr("Logged with Rigg", "Logget med Rigg"), PAD, footY, paint(semibold, 28f, MUTED, 0.04f))
-
-        // Figurene tegnes med samme kode som i appen.
-        val canvas = androidx.compose.ui.graphics.Canvas(bitmap.asImageBitmap())
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(W.toFloat(), height.toFloat())) {
-            figures.forEach { (type, r) ->
-                inset(r.left, r.top, W - r.right, height - r.bottom) {
-                    drawFigure(type, strokeColor = Color(TEXT), accentColor = Color(ACCENT))
-                }
-            }
-        }
         return bitmap
+    }
+
+    /** Fyller flisa med figuren (som en tekstur, så de runde hjørnene blir jevne). */
+    private fun figurePaint(figure: Bitmap, tile: RectF) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        shader = BitmapShader(figure, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply {
+                setRectToRect(RectF(0f, 0f, figure.width.toFloat(), figure.height.toFloat()), tile, Matrix.ScaleToFit.FILL)
+            })
+        }
     }
 
     private fun font(context: Context, id: Int, fallback: Typeface): Typeface =

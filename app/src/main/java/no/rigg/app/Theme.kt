@@ -230,6 +230,7 @@ object RiggIcons {
     val Sliders = strokeIcon("sliders", 1.8f, "M4 7h10M18 7h2M4 17h4M12 17h8", circle(16f, 7f, 2f), circle(10f, 17f, 2f))
     val Lines = strokeIcon("lines", 1.8f, "M9 6h11M9 12h11M9 18h11M4.5 6h0.01M4.5 12h0.01M4.5 18h0.01")
     val Trend = strokeIcon("trend", 1.8f, "M4 17l5-5 4 3 7-8", "M15 7h5v5")
+    val Trophy = strokeIcon("trophy", 1.8f, "M8 4h8v5a4 4 0 0 1-8 0z", "M8 5.5H4.8V7A3.2 3.2 0 0 0 8 10.2M16 5.5h3.2V7A3.2 3.2 0 0 1 16 10.2", "M12 13v4M8.5 20c0-2 1.5-3 3.5-3s3.5 1 3.5 3z")
     val More = fillIcon("more", circle(5f, 12f, 1.8f), circle(12f, 12f, 1.8f), circle(19f, 12f, 1.8f))
 
     fun forEquipment(e: Equipment): ImageVector = when (e) {

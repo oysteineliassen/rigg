@@ -106,8 +106,11 @@ fun sessionsPerWeek(logs: List<SessionLog>, today: LocalDate, weeks: Int = 8): L
     }
 }
 
-fun sessionsLastDays(logs: List<SessionLog>, today: LocalDate, days: Long = 30): Int =
-    logs.count { l -> l.localDate()?.let { ChronoUnit.DAYS.between(it, today) in 0 until days } == true }
+/** Øktene de siste [days] dagene, i dag medregnet. */
+fun logsLastDays(logs: List<SessionLog>, today: LocalDate, days: Long): List<SessionLog> =
+    logs.filter { l -> l.localDate()?.let { ChronoUnit.DAYS.between(it, today) in 0 until days } == true }
+
+fun sessionsLastDays(logs: List<SessionLog>, today: LocalDate, days: Long = 30): Int = logsLastDays(logs, today, days).size
 
 fun totalMinutes(logs: List<SessionLog>): Int = logs.sumOf { it.durationMin }
 
