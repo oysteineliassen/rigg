@@ -102,6 +102,7 @@ private fun HistoryList(
     val colors = MaterialTheme.colorScheme
     val logs = vm.logs.asReversed().filter { week == null || it.localDate()?.let(::weekStart) == week }
     val weekNo = week?.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+    val records = remember(vm.logs) { recordsPerLog(vm.logs) }
     Column(Modifier.fillMaxSize()) {
         TopBar(if (weekNo != null) tr("Week $weekNo", "Uke $weekNo") else tr("History", "Historikk"), onBack)
         Column(
@@ -135,6 +136,7 @@ private fun HistoryList(
                 Stat("${logs.sumOf { it.durationMin }}", tr("MINUTES", "MINUTTER"), Modifier.weight(1f))
                 Stat("${logs.sumOf { l -> l.results.sumOf { it.sets.size } }}", tr("SETS", "SETT"), Modifier.weight(1f))
             }
+            if (week != null) MuscleSummaryCard(tr("Muscles worked", "Muskler som ble trent"), logs)
             var month: YearMonth? = null
             logs.forEach { log ->
                 val date = runCatching { LocalDate.parse(log.date) }.getOrNull()
@@ -144,7 +146,7 @@ private fun HistoryList(
                     Spacer(Modifier.height(6.dp))
                     SectionLabel(ym.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)))
                 }
-                HistoryRow(log, date, onClick = { onOpen(log) })
+                HistoryRow(log, date, records[log]?.size ?: 0, onClick = { onOpen(log) })
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -160,7 +162,7 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HistoryRow(log: SessionLog, date: LocalDate?, onClick: () -> Unit) {
+private fun HistoryRow(log: SessionLog, date: LocalDate?, records: Int, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val sets = log.results.sumOf { it.sets.size }
     val volume = sessionVolumeKg(log)
@@ -196,6 +198,7 @@ private fun HistoryRow(log: SessionLog, date: LocalDate?, onClick: () -> Unit) {
             if (top.isNotEmpty()) {
                 Text(top.joinToString(" · ") { it.label }, style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
             }
+            if (records > 0) RecordLine(recordCountText(records))
         }
         if (log.stravaActivityId != null) {
             Text("Strava", style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
@@ -212,6 +215,7 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
     val load = remember(log) { muscleLoad(log) }
     val volume = sessionVolumeKg(log)
     val sets = log.results.sumOf { it.sets.size }
+    val records = remember(vm.logs, log) { recordsPerLog(vm.logs)[log].orEmpty() }
     var confirmDelete by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<Exercise?>(null) }
@@ -244,11 +248,7 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
                 if (load.isEmpty()) {
                     Text(tr("No sets logged.", "Ingen sett logget."), color = colors.onSurfaceVariant)
                 } else {
-                    MuscleMap(load, Modifier.fillMaxWidth().height(360.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                        Text(tr("Front", "Forfra"), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                        Text(tr("Back", "Bakfra"), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    }
+                    LabeledMuscleMap(load, height = 360.dp)
                     // Forklaringen: hvert nivå med fargen sin og musklene på det nivået.
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         MuscleLevel.values().forEach { level ->
@@ -284,6 +284,7 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
                         ex?.muscles?.filter { it != Muscle.FULL_BODY }?.takeIf { it.isNotEmpty() }?.let { ms ->
                             Text(ms.joinToString(" · ") { it.label }, style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
                         }
+                        records[r.exerciseId]?.let { RecordLine(tr("Record: ", "Rekord: ") + recordText(it)) }
                     }
                 }
             }

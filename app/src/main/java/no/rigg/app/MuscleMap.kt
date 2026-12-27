@@ -4,28 +4,79 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 // ---------------------------------------------------------------- BELASTNING (ren logikk, testes i StatsTest)
 
 /**
- * Hvor mye hver muskelgruppe ble trent i økta, 0..1 (1 = mest trent). Hvert sett teller etter [setWork], ganget med
- * hvor mye musklen jobber i øvelsen ([MuscleWeights]).
+ * Omtrent hvor mange sett hver muskelgruppe har fått i øktene. Hvert sett teller etter [setWork], ganget med hvor mye
+ * musklen jobber i øvelsen ([MuscleWeights]): tre sett armhevinger er tre sett for brystet og halvannet for triceps.
  */
-fun muscleLoad(log: SessionLog): Map<Muscle, Float> {
+fun muscleSets(logs: List<SessionLog>): Map<Muscle, Float> {
     val sum = mutableMapOf<Muscle, Float>()
-    log.results.forEach { r ->
-        val ex = ExerciseLibrary.get(r.exerciseId) ?: return@forEach
-        val work = r.sets.sumOf { setWork(it, log.hiit || ex.timed, r.sets).toDouble() }.toFloat()
-        MuscleWeights.forExercise(ex).forEach { (m, w) -> sum[m] = (sum[m] ?: 0f) + work * w }
+    logs.forEach { log ->
+        log.results.forEach { r ->
+            val ex = ExerciseLibrary.get(r.exerciseId) ?: return@forEach
+            val work = r.sets.sumOf { setWork(it, log.hiit || ex.timed, r.sets).toDouble() }.toFloat()
+            MuscleWeights.forExercise(ex).forEach { (m, w) -> sum[m] = (sum[m] ?: 0f) + work * w }
+        }
     }
-    val max = sum.values.maxOrNull()?.takeIf { it > 0f } ?: return emptyMap()
-    return sum.mapValues { it.value / max }
+    return sum.filterValues { it > 0f }
+}
+
+/** Settene fra [muscleSets] som 0..1, der 1 er musklen som ble trent mest. */
+fun relativeLoad(sets: Map<Muscle, Float>): Map<Muscle, Float> {
+    val max = sets.values.maxOrNull() ?: return emptyMap()
+    return sets.mapValues { it.value / max }
+}
+
+/** Hvor mye hver muskelgruppe ble trent i økta, 0..1 (1 = mest trent). */
+fun muscleLoad(log: SessionLog): Map<Muscle, Float> = relativeLoad(muscleSets(listOf(log)))
+
+/** Alle muskelgruppene med antall sett, mest trent først. Utrente er med (0). */
+fun musclesByWork(sets: Map<Muscle, Float>): List<Pair<Muscle, Float>> =
+    Muscle.entries.filter { it != Muscle.FULL_BODY }.map { it to (sets[it] ?: 0f) }.sortedByDescending { it.second }
+
+/** Inntil [n] muskelgrupper som har fått lite eller ingenting i forhold til den mest trente, minst først. */
+fun leastTrained(sets: Map<Muscle, Float>, n: Int = 3): List<Muscle> {
+    val load = relativeLoad(sets)
+    return musclesByWork(sets).map { it.first }.asReversed()
+        .filter { m -> muscleLevel(load[m] ?: 0f).let { it == null || it == MuscleLevel.LOW } }.take(n)
+}
+
+/** «ca. 8 sett», «under 1 sett» eller «ikke trent». */
+fun muscleSetsText(sets: Float): String {
+    val whole = Math.round(sets)
+    return when {
+        sets <= 0f -> tr("not trained", "ikke trent")
+        whole < 1 -> tr("under 1 set", "under 1 sett")
+        else -> tr("about $whole ${if (whole == 1) "set" else "sets"}", "ca. $whole sett")
+    }
 }
 
 /**
@@ -145,4 +196,74 @@ fun MuscleMap(load: Map<Muscle, Float>, modifier: Modifier = Modifier) {
         modifier = modifier,
         contentScale = ContentScale.Fit,
     )
+}
+
+/** Muskelkartet med «Forfra» og «Bakfra» under. */
+@Composable
+fun LabeledMuscleMap(load: Map<Muscle, Float>, height: Dp) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    MuscleMap(load, Modifier.fillMaxWidth().height(height))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+        Text(tr("Front", "Forfra"), style = MaterialTheme.typography.labelMedium, color = color)
+        Text(tr("Back", "Bakfra"), style = MaterialTheme.typography.labelMedium, color = color)
+    }
+}
+
+/** Musklene trent til sammen i [logs] (f.eks. en uke): kart, hvilke som har fått minst, og omtrent antall sett for hver. */
+@Composable
+fun MuscleSummaryCard(title: String, logs: List<SessionLog>, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val sets = remember(logs) { muscleSets(logs) }
+    val load = remember(sets) { relativeLoad(sets) }
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        if (sets.isEmpty()) {
+            Text(tr("No sets logged.", "Ingen sett logget."), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            return@Column
+        }
+        LabeledMuscleMap(load, height = 280.dp)
+        val least = leastTrained(sets)
+        if (least.isNotEmpty()) {
+            Text(
+                tr("Trained least: ", "Minst trent: ") + least.joinToString(" · ") { it.label },
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.tertiary,
+            )
+        }
+        musclesByWork(sets).forEach { (m, n) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(m.label, Modifier.width(104.dp), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHighest)) {
+                    muscleLevel(load[m] ?: 0f)?.let { level ->
+                        Box(Modifier.fillMaxWidth(load.getValue(m)).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(level.argb)))
+                    }
+                }
+                Text(
+                    muscleSetsText(n), Modifier.width(76.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            MuscleLevel.entries.forEach { level ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(Color(level.argb)))
+                    Text(level.label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        Text(
+            tr(
+                "Each set counts in full for the main muscle and in part for the ones that help.",
+                "Hvert sett teller helt for hovedmuskelen og delvis for musklene som hjelper til.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
 }

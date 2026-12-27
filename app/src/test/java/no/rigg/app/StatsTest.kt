@@ -138,6 +138,28 @@ class StatsTest {
     }
 
     @Test
+    fun weeklyMusclesAddUpAcrossWorkouts() {
+        fun l(date: String, id: String, sets: Int) = SessionLog(date, "A", listOf(ExerciseResult(id, List(sets) { SetResult(10) })))
+        val logs = listOf(l("2026-09-23", "pushup", 9), l("2026-09-24", "pushup", 3), l("2026-09-30", "pushup", 1), l("2026-09-30", "bodyweight", 5))
+        // Sju dager: 24. til 30. september.
+        val week = logsLastDays(logs, today, 7)
+        assertEquals(3, week.size)
+        val sets = muscleSets(week) // bryst 1, triceps 0,5, skuldre 0,4, mage 0,25 per sett
+        assertEquals(4f, sets.getValue(Muscle.CHEST), 1e-5f)
+        assertEquals(2f, sets.getValue(Muscle.TRICEPS), 1e-5f)
+        assertEquals(1f, relativeLoad(sets).getValue(Muscle.CHEST), 1e-5f)
+        // Alle gruppene er med i lista, også de utrente, men ikke «helkropp».
+        val byWork = musclesByWork(sets)
+        assertEquals(Muscle.entries.size - 1, byWork.size)
+        assertEquals(Muscle.CHEST, byWork.first().first)
+        assertEquals(0f, byWork.last().second, 0f)
+        val least = leastTrained(sets, n = 9)
+        assertTrue(Muscle.ABS == least.last() && Muscle.CALVES in least && Muscle.CHEST !in least && Muscle.SHOULDERS !in least)
+        assertEquals(3, leastTrained(sets).size)
+        assertEquals(emptyMap<Muscle, Float>(), relativeLoad(muscleSets(emptyList())))
+    }
+
+    @Test
     fun setWorkCountsTimeRepsAndRelativeWeight() {
         assertEquals(1f, setWork(SetResult(45), timed = true, all = emptyList()), 1e-5f)
         assertEquals(2f / 3f, setWork(SetResult(30), timed = true, all = emptyList()), 1e-5f)
