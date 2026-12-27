@@ -39,7 +39,8 @@ import kotlin.math.roundToInt
 
 /**
  * Ferdigrendrede 3D-animasjoner (laget med tools/3d/lag_app.sh) for alle øvelsene og oppvarmingen.
- * Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0) til ytterstillingen (den siste). De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
+ * Rammene ligger i assets/figur3d/<øvelse>/NN.webp: fra startstillingen (ramme 0) til ytterstillingen (den siste).
+ * De spilles fram og tilbake, så returen trenger ingen egne bilder. Unntaket er [LOOPS].
  */
 object Figures3d {
     /** Mappene med bilder. */
