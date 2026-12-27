@@ -199,6 +199,12 @@ private fun HistoryRow(log: SessionLog, date: LocalDate?, records: Int, onClick:
                 Text(top.joinToString(" · ") { it.label }, style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
             }
             if (records > 0) RecordLine(recordCountText(records))
+            if (log.note.isNotBlank()) {
+                Text(
+                    log.note.replace('\n', ' '), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (log.stravaActivityId != null) {
             Text("Strava", style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
@@ -230,6 +236,15 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(dateLine(log), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            if (log.note.isNotBlank()) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SectionLabel(tr("Note", "Notat"))
+                    Text(log.note, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
 
             // Tallene.
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer).padding(16.dp)) {
@@ -317,8 +332,8 @@ private fun SessionDetail(vm: AppViewModel, log: SessionLog, onBack: () -> Unit,
     }
 
     if (editing) {
-        EditLogDialog(log, onDismiss = { editing = false }) { date, minutes, results ->
-            vm.editLog(log, date, minutes, results)?.let {
+        EditLogDialog(log, onDismiss = { editing = false }) { date, minutes, results, note ->
+            vm.editLog(log, date, minutes, results, note)?.let {
                 editing = false
                 onEdited(it)
             }

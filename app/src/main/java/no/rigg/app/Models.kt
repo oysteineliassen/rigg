@@ -181,6 +181,8 @@ data class SessionLog(
     val hiit: Boolean = false,
     /** Når loggen ble ført (0 = ukjent). En økt kan føres i ettertid, så dette er ikke alltid dagen den ble gjort. */
     val loggedAtMs: Long = 0,
+    /** Eget notat om økta («vond skulder, tok lettere vekt»). Vises bare i appen, og sendes ikke til Strava. */
+    val note: String = "",
 )
 
 /** Ett gjennomført sett i øktmodus. */
@@ -206,6 +208,7 @@ data class GuidedWorkout(
     val day: WorkoutDay? = null,
     /** Når siste sett ble gjort (0 = ingen ennå). Brukes som slutt hvis man glemmer å lagre økta. */
     val lastSetAtMs: Long = 0,
+    val note: String = "", // skrives i oppsummeringen, og følger med til loggen
 )
 
 /** Alt som er med i backup og eksport. AI-nøkkelen og Strava-innloggingen er utelatt med vilje, så fila kan deles uten å lekke dem. */

@@ -5,7 +5,7 @@ Bruk: python3 tools/emulator/logg.py <apk>   (krever en kjørende emulator; skje
 import datetime, json
 import xml.etree.ElementTree as ET
 
-from telefon import APK, PKG, adb, find, nodes, prefs, require, seed_prefs, sh, shot, start, tap
+from telefon import APK, PKG, adb, nodes, prefs, require, see, seed_prefs, sh, shot, start, tap
 import re, time
 
 today = datetime.date.today()
@@ -66,11 +66,11 @@ log = logs()[0]
 print(log)
 require(log["date"] == str(new) and log["durationMin"] == 45, "datoen er rettet, og varigheten er den samme")
 require(log["results"] == [{"exerciseId": "goblet_squat", "sets": [{"reps": 10, "weightKg": 12.5}]}], "vekta er rettet, og sett 2 er borte")
-require(find(r"^Endre\|") is not None and find(r"^125\|") is not None, "økta vises med det rettede volumet")
+require(see(r"^Endre\|") is not None and see(r"^125\|") is not None, "økta vises med det rettede volumet")
 shot("6-etterpa")
 sh("input swipe 500 1500 500 700 300")
 time.sleep(1)
-require(find("12,5 kg") is not None, "settet vises med den rettede vekta")
+require(see("12,5 kg") is not None, "settet vises med den rettede vekta")
 sh("input keyevent BACK")
 time.sleep(1)
 sh("input keyevent BACK")
@@ -84,7 +84,7 @@ if yesterday.month != today.month:
     require(tap(r"^Bytt\|") and tap("Forrige måned") and tap(rf"^{yesterday.day}\|") and tap(r"^OK\|"), "velger i går")
 else:
     require(pick(yesterday), "velger i går")
-require(find(r"^I går\|") is not None, "dagen vises som «I går»")
+require(see(r"^I går\|") is not None, "dagen vises som «I går»")
 require(write("", "40"), "fyller inn varigheten")
 shot("7-i-gar")
 require(tap(r"^Lagre\|", scroll=15), "lagrer")

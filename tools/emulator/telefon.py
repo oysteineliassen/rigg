@@ -36,10 +36,30 @@ def find(text):
     return hits[-1] if hits else None
 
 
+def see(text):
+    """Som [find], men ser etter flere ganger: på en treg emulator kan en dialog bruke noen sekunder på å komme fram."""
+    for i in range(4):
+        n = find(text)
+        if n is not None:
+            return n
+        time.sleep(1.5)
+    return None
+
+
+def scroll_to(text, tries=6):
+    """Ruller rolig nedover til [text] vises."""
+    for _ in range(tries):
+        if find(text) is not None:
+            return True
+        sh("input swipe 500 1300 500 800 500")
+        time.sleep(1)
+    return find(text) is not None
+
+
 def tap(text, scroll=0):
     """Trykker på det som inneholder [text] (uansett store og små bokstaver), og ruller ned opptil [scroll] ganger for å finne det."""
     for i in range(scroll + 1):
-        n = find(text)
+        n = find(text) if scroll else see(text)
         if n is not None:
             x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
             sh(f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}")

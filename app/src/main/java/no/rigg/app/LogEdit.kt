@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -68,6 +69,7 @@ fun SessionLog.edited(
     newDurationMin: Int,
     newResults: List<ExerciseResult>,
     zone: ZoneId = ZoneId.systemDefault(),
+    newNote: String = note,
 ): SessionLog {
     val moved = newDate.toString() != date
     val start = if (moved && startedAtMs > 0) {
@@ -89,6 +91,7 @@ fun SessionLog.edited(
         results = newResults.filter { it.sets.isNotEmpty() },
         avgHr = if (moved) null else avgHr,
         maxHr = if (moved) null else maxHr,
+        note = newNote.trim(),
     )
 }
 
@@ -204,12 +207,27 @@ internal fun LogWhen(date: LocalDate, onDate: (LocalDate) -> Unit, minutes: Stri
     }
 }
 
-/** Retter en loggført økt: dato, varighet og settene i hver øvelse. */
+/** Eget notat om økta. */
 @Composable
-internal fun EditLogDialog(log: SessionLog, onDismiss: () -> Unit, onSave: (LocalDate, Int, List<ExerciseResult>) -> Unit) {
+internal fun NoteField(note: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = note,
+        onValueChange = onChange,
+        label = { Text(tr("Note (optional)", "Notat (valgfritt)")) },
+        maxLines = 4,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Retter en loggført økt: dato, varighet, notat og settene i hver øvelse. */
+@Composable
+internal fun EditLogDialog(log: SessionLog, onDismiss: () -> Unit, onSave: (LocalDate, Int, List<ExerciseResult>, String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     var date by remember { mutableStateOf(log.localDate() ?: LocalDate.now()) }
     var minutes by remember { mutableStateOf(log.durationMin.takeIf { it > 0 }?.toString() ?: "") }
+    var note by remember { mutableStateOf(log.note) }
     val exercises = remember {
         log.results.filter { it.sets.isNotEmpty() }.map { r ->
             r.exerciseId to mutableStateListOf<SetFields>().apply { addAll(r.sets.map { it.fields() }) }
@@ -227,6 +245,7 @@ internal fun EditLogDialog(log: SessionLog, onDismiss: () -> Unit, onSave: (Loca
                     Text(log.dayTitle, style = MaterialTheme.typography.headlineSmall)
                 }
                 LogWhen(date, { date = it }, minutes, { minutes = it })
+                NoteField(note) { note = it }
                 exercises.forEach { (id, sets) ->
                     val ex = ExerciseLibrary.get(id)
                     val timed = log.hiit || ex?.timed == true
@@ -266,7 +285,7 @@ internal fun EditLogDialog(log: SessionLog, onDismiss: () -> Unit, onSave: (Loca
                     TextButton(onClick = onDismiss) { Text(tr("Cancel", "Avbryt")) }
                     Spacer(Modifier.weight(1f))
                     Button(onClick = {
-                        onSave(date, parseMinutes(minutes), exercises.map { (id, sets) -> ExerciseResult(id, sets.mapNotNull { it.result() }) })
+                        onSave(date, parseMinutes(minutes), exercises.map { (id, sets) -> ExerciseResult(id, sets.mapNotNull { it.result() }) }, note)
                     }) { Text(tr("Save", "Lagre")) }
                 }
             }

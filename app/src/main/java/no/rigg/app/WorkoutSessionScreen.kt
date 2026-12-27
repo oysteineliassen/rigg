@@ -9,16 +9,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -734,10 +740,16 @@ private fun RestView(vm: AppViewModel, timer: RestTimer, steps: List<WorkStep>, 
                 },
                 color = colors.onSurfaceVariant,
             )
-            Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
+            // Ringen får plassen som er igjen, så knappene under alltid synes, også på en liten skjerm med stor skrift.
+            BoxWithConstraints(
+                Modifier.weight(1f, fill = false).sizeIn(maxWidth = ringSize, maxHeight = ringSize).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                contentAlignment = Alignment.Center,
+            ) {
                 val track = colors.surfaceContainerHighest
                 val ring = colors.secondary
-                Canvas(Modifier.fillMaxSize()) {
+                val showRing = maxHeight >= 96.dp // under det er det bare plass til tallene
+                val clock = with(LocalDensity.current) { (maxHeight * if (showRing) 0.336f else 0.8f).toSp() }
+                if (showRing) Canvas(Modifier.fillMaxSize()) {
                     val stroke = 12.dp.toPx()
                     val inset = stroke / 2
                     val arcSize = Size(size.width - stroke, size.height - stroke)
@@ -746,7 +758,10 @@ private fun RestView(vm: AppViewModel, timer: RestTimer, steps: List<WorkStep>, 
                         drawArc(ring, -90f, 360f * fraction, false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
                     }
                 }
-                Text(formatDuration(left), style = MaterialTheme.typography.displayLarge.copy(fontSize = if (upcoming.size > 1) 64.sp else 84.sp))
+                Text(
+                    formatDuration(left), Modifier.wrapContentSize(unbounded = true),
+                    style = MaterialTheme.typography.displayLarge.copy(fontSize = clock, lineHeight = clock), maxLines = 1, softWrap = false,
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
@@ -895,11 +910,12 @@ private fun WorkTimer(
 private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout) {
     val colors = MaterialTheme.colorScheme
     val setsDone = state.done.size
+    var note by rememberSaveable { mutableStateOf(state.note) }
     val records = remember(state.done, vm.logs) {
         if (day.hiit != null) emptyMap() else RecordBook(vm.logs).recordsIn(guidedResults(state.done))
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -939,6 +955,10 @@ private fun SummaryView(vm: AppViewModel, day: WorkoutDay, state: GuidedWorkout)
                         ?.let { RecordLine(tr("Record: ", "Rekord: ") + recordText(it), Modifier.padding(top = 2.dp)) }
                 }
             }
+        }
+        NoteField(note) {
+            note = it
+            vm.updateGuided(state.copy(note = it)) // lagres underveis, så den ikke går tapt om appen lukkes
         }
         Spacer(Modifier.height(8.dp))
         BigButton(tr("Save workout", "Lagre økta"), onClick = { vm.finishGuided(day) }, icon = RiggIcons.Check)

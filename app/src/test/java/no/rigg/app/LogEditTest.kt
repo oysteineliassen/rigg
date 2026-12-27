@@ -44,6 +44,10 @@ class LogEditTest {
         val fixed = wrong.edited(LocalDate.of(2026, 12, 21), 40, squat(10.0), zone)
         assertEquals(wrong.copy(results = squat(10.0)), fixed)
         assertEquals(wrong, wrong.edited(LocalDate.of(2026, 12, 21), 40, wrong.results, zone))
+        // Notatet beholdes når det ikke endres, og kan rettes.
+        val noted = wrong.copy(note = "Vond skulder")
+        assertEquals("Vond skulder", noted.edited(LocalDate.of(2026, 12, 21), 40, wrong.results, zone).note)
+        assertEquals("Bedre", noted.edited(LocalDate.of(2026, 12, 21), 40, wrong.results, zone, newNote = " Bedre ").note)
         // Øvelser uten sett tas ut.
         assertEquals(emptyList<ExerciseResult>(), wrong.edited(LocalDate.of(2026, 12, 21), 40, listOf(ExerciseResult("goblet_squat", emptyList())), zone).results)
     }
