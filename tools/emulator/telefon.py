@@ -46,6 +46,16 @@ def see(text):
     return None
 
 
+def scroll_to(text, tries=6):
+    """Ruller rolig nedover til [text] vises."""
+    for _ in range(tries):
+        if find(text) is not None:
+            return True
+        sh("input swipe 500 1300 500 800 500")
+        time.sleep(1)
+    return find(text) is not None
+
+
 def tap(text, scroll=0):
     """Trykker på det som inneholder [text] (uansett store og små bokstaver), og ruller ned opptil [scroll] ganger for å finne det."""
     for i in range(scroll + 1):

@@ -5,7 +5,7 @@ Bruk: python3 tools/emulator/rekorder.py <apk>   (krever en kjørende emulator; 
 """
 import datetime, json, time
 
-from telefon import APK, PKG, adb, find, require, see, seed_prefs, sh, shot, start, tap
+from telefon import APK, PKG, adb, find, require, scroll_to, see, seed_prefs, sh, shot, start, tap
 
 ago = lambda days: str(datetime.date.today() - datetime.timedelta(days=days))
 sets = lambda *s: [{"reps": r, "weightKg": w} if w else {"reps": r} for r, w in s]
@@ -73,10 +73,7 @@ require(see(r"^Vond skulder\|") is not None, "notatet vises i lista")
 shot("9-historikk")
 require(tap(r"^3 nye rekorder\|"), "åpner økta")
 require(see(r"^Vond skulder\|") is not None, "notatet står på økta")
-for _ in range(3):
-    sh("input swipe 500 1500 500 700 300")
-time.sleep(1)
-require(see(r"^Rekord: 14 kg \(før 12 kg\)\|") is not None, "rekorden står på øvelsen")
+require(scroll_to(r"^Rekord: 14 kg \(før 12 kg\)\|", tries=12), "rekorden står på øvelsen")
 shot("9-okt")
 sh("input keyevent BACK")
 time.sleep(1)
@@ -84,18 +81,16 @@ sh("input keyevent BACK")
 time.sleep(1)
 
 require(tap(r"^Fremgang\|"), "åpner Fremgang")
-sh("input swipe 500 1500 500 900 500")
-time.sleep(1)
-require(see(r"^Muskler siste 7 dager\|") is not None and see(r"^Minst trent: ") is not None, "ukeoversikten vises")
+require(scroll_to(r"^Muskler siste 7 dager\|") and scroll_to(r"^Minst trent: "), "ukeoversikten vises")
 shot("9-muskler")
 sh("input swipe 500 1500 500 900 500")
 time.sleep(1)
 shot("9-muskler-2")
-for _ in range(3):
+for _ in range(5):
     sh("input swipe 500 700 500 1700 200")
 time.sleep(1)
 week = (datetime.date.today() - datetime.timedelta(days=9)).isocalendar()[1]
 require(tap(rf"^{week}\|") and see(rf"^Uke {week}\|") is not None, "trykk på en søyle åpner uka")
-require(see(r"^Muskler som ble trent\|") is not None and see(r"^Minst trent: ") is not None, "uka har sin egen muskeloversikt")
+require(scroll_to(r"^Muskler som ble trent\|") and scroll_to(r"^Minst trent: "), "uka har sin egen muskeloversikt")
 shot("9-uke")
 print("Rekordene er i orden")
